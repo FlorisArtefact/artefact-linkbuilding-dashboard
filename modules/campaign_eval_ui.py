@@ -58,6 +58,11 @@ def render_campaign_eval(client: str, monthly: pd.DataFrame, links: pd.DataFrame
     st.markdown('<div class="ba-basis">Measured with Google Search Console. Links work together with the launch, content '
                 'and seasonality, so this shows direction and size, not proof of cause per link.</div>', unsafe_allow_html=True)
 
+    # Charts start at the last month before the first link (the baseline); earlier months were a holding page.
+    dt = dt[dt["month"] >= h["base_month"]] if "base_month" in h else dt
+    if not qt.empty:
+        qt = qt[qt["month"] >= h["base_month"]]
+
     # ── 1. Whole domain ───────────────────────────────────────────────────────
     st.markdown('<div class="section-title">1 · The whole domain</div>', unsafe_allow_html=True)
     st.markdown('<div class="section-hint">Clicks from Google per month (bars) and the number of live links (line).</div>',
@@ -70,7 +75,7 @@ def render_campaign_eval(client: str, monthly: pd.DataFrame, links: pd.DataFrame
                     textposition="top center", textfont=dict(color=PINK))
     fig.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10), plot_bgcolor="white", legend=dict(orientation="h", y=-0.15),
                       yaxis=dict(title="Clicks", gridcolor=LIGHT, rangemode="tozero"),
-                      yaxis2=dict(title="Links", overlaying="y", side="right", rangemode="tozero", showgrid=False),
+                      yaxis2=dict(title="Links", overlaying="y", side="right", rangemode="tozero", showgrid=False, tickformat="d"),
                       xaxis=dict(tickformat="%b %Y", dtick="M1"))
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
     if not qt.empty:
