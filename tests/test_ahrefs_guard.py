@@ -118,3 +118,23 @@ def test_monthly_budget_is_per_client_and_blocks(api, monkeypatch):
 
 def test_keyword_rows_are_costed_per_row():
     assert guard.estimate_units("x", {"keywords": [{}] * 100}) == 1200 and guard.estimate_units("x", {"metrics": {}}) == 50
+
+
+def test_refresh_once_per_week_per_client(api, monkeypatch):
+    """After a refresh (window of 60 min) a new real request for the same client is refused for 7 days;
+    stored results keep working and another client is not affected."""
+    import time as _t
+    from modules import ahrefs_guard as g
+    g.set_client("weekly-a")
+    g.check_allowed(); g.register_call()
+    g.check_allowed()                                   # same refresh window: still allowed
+    real = _t.time
+    monkeypatch.setattr(g.time, "time", lambda: real() + 2 * 3600)          # two hours later
+    assert g.status()["refresh_locked"]
+    with pytest.raises(g.AhrefsBlocked):
+        g.check_allowed()
+    g.set_client("weekly-b"); g.check_allowed()         # other client has its own limit
+    g.set_client("weekly-a")
+    monkeypatch.setattr(g.time, "time", lambda: real() + 8 * 86400)         # eight days later
+    assert not g.refresh_info()["locked"]
+    g.set_client("default")

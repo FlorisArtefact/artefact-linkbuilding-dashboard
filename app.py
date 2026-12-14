@@ -953,7 +953,8 @@ if HAS_REVENUE:
     evidence_headline = render_evidence_section(
         per_lang={l: {"monthly": monthly_data.get(l), "links": raw_links.get(l, pd.DataFrame()), "pages": ga4_data.get(l)} for l in LANGUAGES},
         langs=LANGUAGES, domains=config.get("domains", {}), history=_hist, gsc_monthly=_gscm, currency="€",
-        categories=config.get("categories"), content_keywords=config.get("content_keywords"), demo_mode=demo_mode, flags=FLAGS)
+        categories=config.get("categories"), content_keywords=config.get("content_keywords"), demo_mode=demo_mode, flags=FLAGS,
+        site_events=config.get("site_events"))
     TAB["effect"].__exit__(None, None, None)
 
     TAB["roi"].__enter__()

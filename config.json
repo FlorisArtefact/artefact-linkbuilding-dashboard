@@ -61,5 +61,17 @@
   },
   "target_exclude": [
     "/blogs/"
+  ],
+  "site_events": [
+    {
+      "label": "Site migration",
+      "date": "",
+      "markets": []
+    },
+    {
+      "label": "Internal link menu changed",
+      "date": "",
+      "markets": []
+    }
   ]
 }

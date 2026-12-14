@@ -105,7 +105,30 @@ def _profile_text(pages: pd.DataFrame, links_df: pd.DataFrame, metric: str, cur:
             "the site. Links to the homepage and categories also pass value to unlinked pages, so the gap understates "
             "the effect rather than overstates it.")
 
-def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str) -> go.Figure:
+def _events_for(site_events: list | None, markets: list) -> list:
+    """Site changes from the client config that apply to the selected markets: [{label, date (Timestamp|None)}]."""
+    out = []
+    for e in site_events or []:
+        mk = e.get("markets") or []
+        if mk and not set(mk) & set(markets):
+            continue
+        d = pd.to_datetime(e.get("date") or None, errors="coerce")
+        out.append({"label": str(e.get("label", "")).strip(), "date": None if pd.isna(d) else d})
+    return [e for e in out if e["label"]]
+
+
+def _events_note(events: list) -> str:
+    if not events:
+        return ""
+    parts = [f"<b>{e['label']}</b> ({e['date'].strftime('%b %Y') if e['date'] is not None else 'date to be confirmed'})"
+             for e in events]
+    return ('<div style="background:#FFF8E1;border-left:4px solid #F2A900;border-radius:8px;padding:.7rem 1rem;margin:.2rem 0 .8rem;'
+            'color:#1B2D5B;font-size:.9rem"><b>Site changes in this period:</b> ' + " · ".join(parts) +
+            '. Changes like these move organic traffic on their own, mostly on category pages, which are also the pages '
+            'that received links. A dip or jump around these moments is therefore not a verdict on the links.</div>')
+
+
+def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str, events: list | None = None) -> go.Figure:
     fig = go.Figure()
     groups = ev.group_series(pv, ev.linked_paths(links_df))
     for name, s in groups.items():
@@ -120,6 +143,11 @@ def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str) -> g
                       layer="below")
         fig.add_shape(type="line", x0=start, x1=start, y0=0, y1=1, yref="paper", line=dict(color=NAVY, width=1.5, dash="dash"))
         fig.add_annotation(x=start, y=1.02, yref="paper", text="first links", showarrow=False, font=dict(size=11, color=NAVY))
+    for i, e in enumerate([e for e in (events or []) if e["date"] is not None]):
+        fig.add_shape(type="line", x0=e["date"], x1=e["date"], y0=0, y1=1, yref="paper",
+                      line=dict(color="#F2A900", width=1.5, dash="dot"))
+        fig.add_annotation(x=e["date"], y=0.93 - 0.08 * (i % 3), yref="paper", text=e["label"], showarrow=False,
+                           xanchor="left", xshift=4, font=dict(size=10, color="#8A6100"))
     fig.add_hline(y=0, line_color="#C9D2E0", line_width=1)
     fig.update_layout(title=dict(text=title, font=dict(size=13, color=NAVY)), height=360, paper_bgcolor=WHITE, plot_bgcolor=WHITE,
                       font=dict(family="Roboto", color=NAVY, size=11), margin=dict(t=50, b=30, l=50, r=20),
@@ -146,7 +174,8 @@ def _authority_chart(h: pd.DataFrame, start) -> go.Figure:
 
 
 def render_evidence_section(per_lang: dict, langs: list, domains: dict, history: dict, gsc_monthly: dict, currency: str,
-                            categories: dict | None, content_keywords: list | None, demo_mode: bool, flags: dict):
+                            categories: dict | None, content_keywords: list | None, demo_mode: bool, flags: dict,
+                            site_events: list | None = None):
     """per_lang: {lang: {"monthly": df|None, "links": df}}; history: {lang: Ahrefs domain history df};
     gsc_monthly: {lang: df}. Returns a small headline dict for the scorecard."""
     st.markdown('<div class="section-title">🏆 Is the organic development better since link building started?</div>', unsafe_allow_html=True)
@@ -184,14 +213,27 @@ def render_evidence_section(per_lang: dict, langs: list, domains: dict, history:
                            help="Last 3 complete months versus the same 3 months a year earlier."
                                 + ("" if name != "Pages without links" else " These are all other pages of the site with "
                                    "organic traffic, not a matched control group; see the ⓘ under the chart."))
-            if s.get("above_control_value") is not None:
-                v = s["above_control_value"]
-                k[3].metric("Extra vs. unlinked trend, last 3 months", (f"{'+' if v >= 0 else '-'}{cur}{abs(v):,.0f}"),
-                            help="Last 3 months: what the linked pages did minus what they would have done if they had followed the "
-                                 "growth of the pages WITHOUT links. An estimate: homepage and category links also lift the unlinked "
-                                 "pages, so the real effect is probably larger than this number.")
+            _wd = s["groups"]["Whole domain"]
+            if _wd.get("acceleration") is not None:
+                k[3].metric("Whole domain since the first links", _pp(_wd["acceleration"]), delta_color="off",
+                            delta=f"{_pct(_wd['yoy_before'])} → {_pct(_wd['yoy_now'])} year-over-year",
+                            help="Change in year-over-year growth of the whole domain: now versus the months just before the "
+                                 "first link. Links to the homepage and categories lift the whole site, so this is the "
+                                 "broadest signal. Season, prices and site changes play a part too.")
+            _evs = _events_for(site_events, sel)
             st.plotly_chart(_yoy_chart(pv, links, s["campaign_start"],
-                                       f"Year-over-year growth of {metric.lower()} (rolling 3 months) · {market}"), width="stretch")
+                                       f"Year-over-year growth of {metric.lower()} (rolling 3 months) · {market}", _evs),
+                            width="stretch")
+            if _evs:
+                st.markdown(_events_note(_evs), unsafe_allow_html=True)
+            if s.get("above_control_value") is not None:
+                with st.expander("Rough estimate: linked pages versus the trend of pages without links"):
+                    v = s["above_control_value"]
+                    st.markdown(f"Last 3 months: **{'+' if v >= 0 else '-'}{cur}{abs(v):,.0f}**. This is what the linked pages did "
+                                "minus what they would have done if they had grown exactly like the pages WITHOUT links.")
+                    st.caption("Read with care: the pages without links are thousands of small pages that grow from a low base, "
+                               "while the linked pages are the largest pages with the most competition. Links to the homepage "
+                               "and categories also lift the unlinked pages. So this number can understate the effect of links.")
             _pt = _profile_text(_page_table(per_lang, sel), links, metric, cur)
             if _pt:
                 st.markdown("ⓘ **Which pages are the grey line (pages without links)?** Hover the question mark.", help=_pt)

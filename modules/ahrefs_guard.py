@@ -20,6 +20,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.getenv("AHREFS_CACHE_DIR") or _ROOT / ".cache" / "ahrefs")
 CACHE_TTL_DAYS = int(os.getenv("AHREFS_CACHE_DAYS", "30"))
 BREAKER_MINUTES = 60
+REFRESH_WINDOW_MINUTES = 60   # one refresh may take several requests; they all belong to the same refresh
 _lock = threading.Lock()
 
 
@@ -44,6 +45,22 @@ def estimate_units(endpoint: str, data) -> int:
     """Measured 2026-11-04: any request costs at least 50 units; keyword rows cost ~12 each (keyword+position+traffic)."""
     rows = len(data.get("keywords", [])) if isinstance(data, dict) else 0
     return max(50, rows * 12)
+
+
+def min_days_between() -> int:
+    """A client's Ahrefs data may be refreshed once per this many days (0 = no limit)."""
+    return int(os.getenv("AHREFS_MIN_DAYS_BETWEEN", "7"))
+
+
+def refresh_info(s: dict | None = None) -> dict:
+    """last = start of the latest refresh for this client; locked = a new refresh is not allowed yet."""
+    s = s if s is not None else _read_state()
+    last = float(s.get("refresh", {}).get(CLIENT, 0) or 0)
+    now = time.time()
+    open_ = bool(last) and now - last < REFRESH_WINDOW_MINUTES * 60
+    nxt = last + min_days_between() * 86400 if last else 0
+    return {"last": last or None, "next": nxt or None, "open": open_,
+            "locked": bool(last) and not open_ and min_days_between() > 0 and now < nxt}
 
 
 def daily_cap() -> int:
@@ -96,7 +113,7 @@ def _read_state() -> dict:
         s = {}
     if s.get("day") != date.today().isoformat():
         s = {"day": date.today().isoformat(), "calls": 0, "blocked_until": s.get("blocked_until", 0),
-             "reason": s.get("reason", ""), "units": s.get("units", {})}
+             "reason": s.get("reason", ""), "units": s.get("units", {}), "refresh": s.get("refresh", {})}
     return s
 
 
@@ -117,7 +134,9 @@ def status() -> dict:
     s = _read_state()
     blocked = s.get("blocked_until", 0) > time.time()
     used = _month_units(s)
-    return {"enabled": enabled(), "calls": s["calls"], "cap": daily_cap(), "remaining": max(daily_cap() - s["calls"], 0),
+    ri = refresh_info(s)
+    return {"refresh_last": ri["last"], "refresh_next": ri["next"], "refresh_locked": ri["locked"],
+            "enabled": enabled(), "calls": s["calls"], "cap": daily_cap(), "remaining": max(daily_cap() - s["calls"], 0),
             "client": CLIENT, "units_used": used, "units_budget": monthly_budget(),
             "units_remaining": max(monthly_budget() - used, 0),
             "blocked": blocked, "reason": s.get("reason", "") if blocked else "",
@@ -130,6 +149,10 @@ def check_allowed() -> None:
         raise AhrefsBlocked("Ahrefs is on hold (set AHREFS_ENABLED=1 to switch it on). Only stored results are shown.")
     if st["blocked"]:
         raise AhrefsBlocked(f"Ahrefs calls are paused for {st['blocked_minutes']} more minutes ({st['reason']}).")
+    if st["refresh_locked"]:
+        raise AhrefsBlocked(f"Ahrefs data for {st['client']} was refreshed on {_d(st['refresh_last'])}. To protect credits a "
+                            f"refresh is possible once every {min_days_between()} days; next from {_d(st['refresh_next'])}. "
+                            "Stored results are shown.")
     if st["units_remaining"] <= 0:
         raise AhrefsBlocked(f"Monthly Ahrefs budget of {st['units_budget']:,} credits for {st['client']} is used up. "
                             "Stored results still work; raise AHREFS_MONTHLY_UNITS to continue.")
@@ -137,9 +160,15 @@ def check_allowed() -> None:
         raise AhrefsBlocked(f"Daily Ahrefs limit of {st['cap']} requests reached. Stored results still work.")
 
 
+def _d(ts) -> str:
+    return time.strftime("%d-%m-%Y", time.localtime(ts)) if ts else "-"
+
+
 def register_call() -> None:
     with _lock:
         s = _read_state()
+        if not refresh_info(s)["open"]:                 # first real request of a new refresh
+            s.setdefault("refresh", {})[CLIENT] = time.time()
         s["calls"] += 1
         _write_state(s)
 

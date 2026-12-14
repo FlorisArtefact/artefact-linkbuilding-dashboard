@@ -94,7 +94,7 @@ def render_budget_advice(client: str, period_label: str, overall_key: str, marke
 
     # ── 1. Allocation ─────────────────────────────────────────────────────────
     if not al.empty:
-        st.markdown('<div class="section-title">1 · Where to spend the next budget</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">1 · Where to build on next</div>', unsafe_allow_html=True)
         st.markdown('<div class="section-hint">Pages ranked by what a better position is worth: how often they are '
                     'seen in Google, how far they are from the top 3' + (', what a visit earns' if valued else '')
                     + ', and whether earlier links already moved them. Pages already in the top 3 or far from page 1 are left out.'
@@ -128,7 +128,14 @@ def render_budget_advice(client: str, period_label: str, overall_key: str, marke
                              "Impressions (90d)", "Extra clicks (90d, rough)", "Value per visit", "Extra revenue per year (rough)",
                              "Upside per € of one link", "Extra visits per year (rough)", "Link price per extra visit",
                              "How calculated", "Client focus", "Why here"] if c in show.columns]
-        st.dataframe(show[order], width="stretch", hide_index=True, column_config=cfg)
+        top = show.copy()
+        top.insert(0, "Name", top["Page"].map(_short))
+        compact = [c for c in ["Market", "Name", "Links so far", "Position", "Impressions (90d)",
+                               "Extra revenue per year (rough)", "Extra visits per year (rough)", "Share of next budget"]
+                   if c in top.columns]
+        st.dataframe(top[compact], width="stretch", hide_index=True, column_config=cfg)
+        with st.expander("All columns: page URL, the sum per page and why"):
+            st.dataframe(show[order], width="stretch", hide_index=True, column_config=cfg)
         if not focus_set:
             st.caption("Your own priorities (for example a brand or product range you want to grow) can be added; "
                        "those pages then weigh 1.5× in the ranking.")

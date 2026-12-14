@@ -26,7 +26,14 @@ def render_status(api_key: str = "") -> None:
                    "Set `AHREFS_ENABLED=1` when credits are available.")
     elif s["blocked"]:
         st.warning(f"**Ahrefs paused** for {s['blocked_minutes']} min ({s['reason']}).")
+    elif s["refresh_locked"]:
+        st.warning(f"**Ahrefs refresh limit.** Data for this client was refreshed on {guard._d(s['refresh_last'])}. A refresh "
+                   f"is possible once every {guard.min_days_between()} days, so the next one can run from "
+                   f"{guard._d(s['refresh_next'])}. Stored results are shown; no credits are used.")
     else:
+        if s["refresh_last"]:
+            st.caption(f"Last Ahrefs refresh: {guard._d(s['refresh_last'])}. After a refresh the next one is possible "
+                       f"{guard.min_days_between()} days later.")
         st.caption(f"This client, this month: **{s['units_used']:,} / {s['units_budget']:,} credits** "
                    f"(requests today: {s['calls']} / {s['cap']}). Fetched results are stored for "
                    f"{guard.CACHE_TTL_DAYS} days and cost nothing again.")
@@ -59,6 +66,10 @@ def gated(key: str, what: str, pending: int, fetch):
     if not s["enabled"] or s["blocked"]:
         st.info(f"{what}: not loaded. " + ("Ahrefs is on hold." if not s["enabled"] else f"Ahrefs paused ({s['reason']})."))
         return None
+    if s["refresh_locked"]:
+        st.info(f"{what}: not loaded. Ahrefs was refreshed on {guard._d(s['refresh_last'])}; to protect credits the next "
+                f"refresh is possible from {guard._d(s['refresh_next'])} (once every {guard.min_days_between()} days).")
+        return None
     need = pending * UNITS_PER_REQUEST
     if need > s["units_remaining"]:
         st.warning(f"{what} needs about {need:,} credits, but this client has {s['units_remaining']:,} left this month "
@@ -69,7 +80,8 @@ def gated(key: str, what: str, pending: int, fetch):
                    f"(limit {s['cap']}). Narrow the selection or raise `AHREFS_DAILY_CAP`.")
         return None
     st.info(f"**{what}** is not loaded. It needs about **{pending} Ahrefs requests = ~{need:,} credits**; the result is "
-            f"stored afterwards.")
+            f"stored afterwards. After loading, the next refresh for this client is possible in "
+            f"{guard.min_days_between()} days.")
     if st.button(f"Load from Ahrefs (~{need:,} credits)", key=key):
         try:
             with st.spinner("Fetching from Ahrefs…"):
