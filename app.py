@@ -85,6 +85,19 @@ st.set_page_config(
     initial_sidebar_state="auto",   # open on desktop, closed on phones (otherwise it covers the dashboard)
 )
 
+# ── Optional second look: Artefact 2027 brand, per session via ?theme=2027 (default look is untouched) ──
+from modules import theme as _theme
+_theme.install()
+try:
+    _tq = st.query_params.get("theme", "")
+    if _tq == "2027":
+        st.session_state["_theme"] = "2027"
+    elif _tq == "classic":
+        st.session_state.pop("_theme", None)
+except Exception:
+    pass
+_T27 = _theme.active()
+
 # ── Optional "Sign in with Google" gate with an e-mail allow-list (per app) ─────
 def _check_login():
     """Returns None when not configured (the password gate below then applies).
@@ -172,6 +185,8 @@ def _check_password() -> bool:
             _logo = f'<img class="lg-logo" src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" alt="Artefact">'
     except OSError:
         _logo = '<div class="lg-word">ARTEFACT</div>'
+    if _T27:
+        _logo = '<div style="margin:0 0 1.6rem">' + _theme.logo_html(width=170) + '</div>'
     st.markdown("""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
@@ -202,6 +217,8 @@ def _check_password() -> bool:
     .lg-foot {color:rgba(255,255,255,.8); font-size:.8rem; text-align:center; margin-top:1.4rem; letter-spacing:.04em;}
     </style>
     """, unsafe_allow_html=True)
+    if _T27:
+        st.markdown(_theme.CSS, unsafe_allow_html=True)
     _mid = st.container()
     with _mid:
         with st.form("login", border=False):
@@ -415,7 +432,10 @@ _sheet_id = config.get("google_sheets", {}).get("spreadsheet_id", "")
 
 # ── Sidebar ────────────────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown(f"<div style='font-size:1.25rem;font-weight:700;color:{NAVY};line-height:1.1'>Artefact</div>", unsafe_allow_html=True)
+    if _T27:
+        st.markdown(_theme.CSS + '<div style="margin:.2rem 0 .5rem">' + _theme.logo_html(width=130) + '</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div style='font-size:1.25rem;font-weight:700;color:{NAVY};line-height:1.1'>Artefact</div>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.75rem;color:{MID};margin-bottom:.6rem;'>Linkbuilding dashboard</div>", unsafe_allow_html=True)
     if st.session_state.get("_client") and len(_clients_secret()) > 1:
         if st.button("↩ Other campaign / sign out", width="stretch"):
@@ -802,7 +822,7 @@ with header_box:
     st.markdown(f"""
 <div class="dash-header">
     <div>
-        <h1>🔗 Linkbuilding Dashboard</h1>
+        <h1>{"" if _T27 else "🔗 "}Linkbuilding Dashboard</h1>
         <div class="sub">{CLIENT} &nbsp;·&nbsp; {market_label} &nbsp;·&nbsp; {selected_year} &nbsp;·&nbsp; {quarter_label} &nbsp;·&nbsp; {data_badge}</div>
     </div>
     <div class="header-right">{_client_logo_html()}<div class="artefact-pill">Artefact</div></div>

@@ -113,19 +113,23 @@ def _events_for(site_events: list | None, markets: list) -> list:
         if mk and not set(mk) & set(markets):
             continue
         d = pd.to_datetime(e.get("date") or None, errors="coerce")
-        out.append({"label": str(e.get("label", "")).strip(), "date": None if pd.isna(d) else d})
+        out.append({"label": str(e.get("label", "")).strip(), "date": None if pd.isna(d) else d,
+                    "when": str(e.get("when", "")).strip(), "scope": str(e.get("scope", "")).strip()})
     return [e for e in out if e["label"]]
 
 
 def _events_note(events: list) -> str:
     if not events:
         return ""
-    parts = [f"<b>{e['label']}</b> ({e['date'].strftime('%b %Y') if e['date'] is not None else 'date to be confirmed'})"
-             for e in events]
+    def one(e):
+        when = e.get("when") or (e["date"].strftime("%B %Y") if e["date"] is not None else "date to be confirmed")
+        return f"<li><b>{e['label']}</b>: {when}" + (f" ({e['scope']})" if e.get("scope") else "") + "</li>"
     return ('<div style="background:#FFF8E1;border-left:4px solid #F2A900;border-radius:8px;padding:.7rem 1rem;margin:.2rem 0 .8rem;'
-            'color:#1B2D5B;font-size:.9rem"><b>Site changes in this period:</b> ' + " · ".join(parts) +
-            '. Changes like these move organic traffic on their own, mostly on category pages, which are also the pages '
-            'that received links. A dip or jump around these moments is therefore not a verdict on the links.</div>')
+            'color:#1B2D5B;font-size:.9rem"><b>Site changes in this period</b> (dotted lines in the chart)'
+            '<ul style="margin:.3rem 0 .4rem 1.1rem;padding:0">' + "".join(one(e) for e in events) + '</ul>'
+            'Changes like these usually move organic traffic and revenue on their own, and they probably had a large effect '
+            'here, mostly on collection pages, which are also the pages that received links. Read the lines around these '
+            'moments with that in mind: a dip or jump there says little about the links themselves.</div>')
 
 
 def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str, events: list | None = None) -> go.Figure:
@@ -215,8 +219,8 @@ def render_evidence_section(per_lang: dict, langs: list, domains: dict, history:
                                    "organic traffic, not a matched control group; see the ⓘ under the chart."))
             _wd = s["groups"]["Whole domain"]
             if _wd.get("acceleration") is not None:
-                k[3].metric("Whole domain since the first links", _pp(_wd["acceleration"]), delta_color="off",
-                            delta=f"{_pct(_wd['yoy_before'])} → {_pct(_wd['yoy_now'])} year-over-year",
+                k[3].metric("Domain since first links", _pp(_wd["acceleration"]), delta_color="off", delta_arrow="off",
+                            delta=f"was {_pct(_wd['yoy_before'])}, now {_pct(_wd['yoy_now'])}",
                             help="Change in year-over-year growth of the whole domain: now versus the months just before the "
                                  "first link. Links to the homepage and categories lift the whole site, so this is the "
                                  "broadest signal. Season, prices and site changes play a part too.")

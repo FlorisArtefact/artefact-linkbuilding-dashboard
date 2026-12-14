@@ -65,12 +65,23 @@
   "site_events": [
     {
       "label": "Site migration",
-      "date": "",
+      "date": "2026-03-15",
+      "when": "March 2026",
+      "scope": "all markets",
       "markets": []
     },
     {
-      "label": "Internal link menu changed",
-      "date": "",
+      "label": "New menu structure",
+      "date": "2026-10-28",
+      "when": "end of October 2026",
+      "scope": "markets to be confirmed",
+      "markets": []
+    },
+    {
+      "label": "Collection page design changed",
+      "date": "2026-11-10",
+      "when": "November 2026",
+      "scope": "markets to be confirmed",
       "markets": []
     }
   ]
