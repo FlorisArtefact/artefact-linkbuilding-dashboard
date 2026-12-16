@@ -139,7 +139,8 @@ def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str, even
         c = ev.yoy_curve(s)
         if c.empty:
             continue
-        fig.add_trace(go.Scatter(x=c.index, y=c.values, name=name, mode="lines",
+        # Each point covers the months up to and including its month, so it is drawn at the end of that month.
+        fig.add_trace(go.Scatter(x=c.index + pd.offsets.MonthBegin(1), y=c.values, name=name, mode="lines",
                                  line=dict(color=GROUP_COLORS[name], width=3 if name != "Whole domain" else 2,
                                            dash="dot" if name == "Whole domain" else "solid")))
     if start is not None:
@@ -156,7 +157,7 @@ def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str, even
     fig.update_layout(title=dict(text=title, font=dict(size=13, color=NAVY)), height=360, paper_bgcolor=WHITE, plot_bgcolor=WHITE,
                       font=dict(family="Roboto", color=NAVY, size=11), margin=dict(t=50, b=30, l=50, r=20),
                       legend=dict(orientation="h", y=-0.15), yaxis=dict(tickformat="+.0%", gridcolor="#E8ECF2", zeroline=False),
-                      xaxis=dict(showgrid=False), hovermode="x unified")
+                      xaxis=dict(showgrid=False, hoverformat="data up to %-d %b %Y"), hovermode="x unified")
     return fig
 
 
