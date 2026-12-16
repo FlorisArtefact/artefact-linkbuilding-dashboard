@@ -79,8 +79,16 @@ CSS = """
 [data-testid="stForm"] button[data-testid="stBaseButton-primaryFormSubmit"] {background:#0A1636 !important; border:none !important;
   border-radius:4px !important;}
 .stApp a {color:#0A1636;}
-/* login */
-.stApp:has([data-testid="stForm"] .lg-title) {background:#0A1636 !important;}
+.boot-title {font-family:'Spectral',serif !important; font-weight:400 !important;}
+/* login: navy with the fine dot grid and the dotted wordmark shape of the Artefact site */
+.stApp:has([data-testid="stForm"] .lg-title) {background-color:#0A1636 !important;
+  background-image:url("data:image/svg+xml;base64,__LAMBDA__"), radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.5px) !important;
+  background-repeat:no-repeat, repeat !important; background-size:min(30vw, 480px) auto, 16px 16px !important;
+  background-position:right 4vw center, 0 0 !important;}
+@media (max-width: 1200px) {.stApp:has([data-testid="stForm"] .lg-title) {background-image:
+  radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.5px) !important; background-size:16px 16px !important;
+  background-repeat:repeat !important; background-position:0 0 !important;}}
+.lg-foot {color:rgba(255,255,255,.7) !important;}
 [data-testid="stForm"] {border-radius:6px !important; box-shadow:none !important;}
 .lg-src {border-radius:4px !important;}
 .t27-brand {display:flex; align-items:center; gap:.6rem; margin:0 0 .4rem;}
@@ -89,6 +97,26 @@ CSS = """
 .t27-eyebrow::before {content:""; width:7px; height:7px; border-radius:50%; background:#FF6436; display:inline-block;}
 </style>
 """
+
+
+def _lambda_svg() -> str:
+    """The dotted wordmark shape for the login background: a field of dots, masked to the letter shape. Dots grow
+    towards the bottom, like on the Artefact site."""
+    w, h, step = 700, 680, 20
+    dots = []
+    for row, y in enumerate(range(10, h, step)):
+        r = 2.4 + 4.2 * (y / h)
+        half_out = 60 + (y / h) * 290            # outer edge of the legs at this height
+        half_in = max(0.0, (y - 190) / (h - 190)) * 215      # inner cut-out starts below the apex
+        for x in range(10, w, step):
+            d = abs(x - w / 2)
+            if half_in <= d <= half_out:
+                dots.append(f'<circle cx="{x}" cy="{y}" r="{r:.1f}"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}"><g fill="#FFFFFF" opacity=".92">'
+            + "".join(dots) + "</g></svg>")
+
+
+CSS = CSS.replace("__LAMBDA__", base64.b64encode(_lambda_svg().encode()).decode())
 
 
 def install() -> None:

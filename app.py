@@ -178,64 +178,67 @@ def _check_password() -> bool:
     if st.session_state.get("_authenticated"):
         return True
 
-    # ── Login screen (Artefact style: navy → purple → pink gradient, white card, Roboto) ──
-    import base64
-    try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "artefact-logo.png"), "rb") as f:
-            _logo = f'<img class="lg-logo" src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" alt="Artefact">'
-    except OSError:
-        _logo = '<div class="lg-word">ARTEFACT</div>'
-    if _T27:
-        _logo = '<div style="margin:0 0 1.6rem">' + _theme.logo_html(width=170) + '</div>'
-    st.markdown("""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
-    #MainMenu, footer, header, [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {display:none !important;}
-    .stApp {background: linear-gradient(125deg, #002554 0%, #1B2D6B 38%, #752E7D 72%, #FF0066 100%) !important;}
-    .stApp, .stApp p, .stApp div, .stApp input, .stApp button, .stApp label {font-family: 'Roboto', sans-serif;}
-    [data-testid="stMainBlockContainer"], .block-container {padding-top: 11vh !important; max-width: 100% !important;}
-    [data-testid="stMain"] {margin-left:0 !important;}
-    [data-testid="stMainBlockContainer"], .block-container {padding-left:1rem !important; padding-right:1rem !important;}
-    [data-testid="stAlert"] {max-width:440px; margin:0 auto;}
-    [data-testid="stForm"] {max-width:440px; margin:0 auto; background:#fff; border:none !important; border-radius:18px; padding:2.4rem 2.4rem 2rem;
-        box-shadow:0 18px 60px rgba(0,20,60,.35);}
-    .lg-logo {width:190px; display:block; margin:0 0 1.6rem -6px;}
-    .lg-word {font-weight:700; letter-spacing:.3em; color:#002554; font-size:1.4rem; margin-bottom:1.4rem;}
-    .lg-kicker {color:#FF0066; font-size:.74rem; font-weight:700; letter-spacing:.14em; text-transform:uppercase;}
-    .lg-title {color:#002554; font-size:1.75rem; font-weight:700; line-height:1.15; margin:.35rem 0 .5rem;}
-    .lg-sub {color:#5B6B86; font-size:.92rem; line-height:1.45; margin-bottom:1.2rem;}
-    [data-testid="stForm"] [data-baseweb="input"], [data-testid="stForm"] [data-testid="stTextInputRootElement"] {border:1px solid #C9D2E3 !important; border-radius:10px !important; background:#F6F8FB !important;}
-    [data-testid="stForm"] button[kind="primaryFormSubmit"], [data-testid="stForm"] button[data-testid="stBaseButton-primaryFormSubmit"] {
-        background: linear-gradient(90deg, #002554, #FF0066) !important; border:none !important; border-radius:10px !important;
-        font-weight:600 !important; height:2.9rem;}
-    .lg-srcwrap {border-top:1px solid #E6EAF2; margin-top:1.3rem; padding-top:1rem;}
-    .lg-srclab {color:#8B9BB4; font-size:.7rem; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-bottom:.6rem;}
-    .lg-srcs {display:grid; grid-template-columns:1fr 1fr; gap:.55rem;}
-    .lg-src {display:flex; align-items:center; gap:.55rem; background:#F6F8FB; border-radius:10px; padding:.5rem .65rem;
-        color:#1B2D5B; font-size:.8rem; font-weight:500; line-height:1.2;}
-    .lg-src svg {flex:0 0 auto;}
-    .lg-foot {color:rgba(255,255,255,.8); font-size:.8rem; text-align:center; margin-top:1.4rem; letter-spacing:.04em;}
-    </style>
-    """, unsafe_allow_html=True)
-    if _T27:
-        st.markdown(_theme.CSS, unsafe_allow_html=True)
-    _mid = st.container()
-    with _mid:
-        with st.form("login", border=False):
-            st.markdown(f'{_logo}<div class="lg-title">Linkbuilding Dashboard</div>'
-                        '<div class="lg-sub">What our link campaigns do for your visibility in Google. '
-                        'Enter the password you received from Artefact.</div>', unsafe_allow_html=True)
-            pwd = st.text_input("Password", type="password", label_visibility="collapsed", placeholder="Password")
-            submitted = st.form_submit_button("Sign in", width="stretch", type="primary")
-            st.markdown(_sources_html(), unsafe_allow_html=True)
-        st.markdown('<div class="lg-foot">Artefact · Data &amp; AI consulting</div>', unsafe_allow_html=True)
+    with _LOGIN_SLOT.container():
+        # ── Login screen (Artefact style: navy → purple → pink gradient, white card, Roboto) ──
+        import base64
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "artefact-logo.png"), "rb") as f:
+                _logo = f'<img class="lg-logo" src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" alt="Artefact">'
+        except OSError:
+            _logo = '<div class="lg-word">ARTEFACT</div>'
+        if _T27:
+            _logo = '<div style="margin:0 0 1.6rem">' + _theme.logo_html(width=170) + '</div>'
+        st.markdown("""
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
+        #MainMenu, footer, header, [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] {display:none !important;}
+        .stApp {background: linear-gradient(125deg, #002554 0%, #1B2D6B 38%, #752E7D 72%, #FF0066 100%) !important;}
+        .stApp, .stApp p, .stApp div, .stApp input, .stApp button, .stApp label {font-family: 'Roboto', sans-serif;}
+        [data-testid="stMainBlockContainer"], .block-container {padding-top: 11vh !important; max-width: 100% !important;}
+        [data-testid="stMain"] {margin-left:0 !important;}
+        [data-testid="stMainBlockContainer"], .block-container {padding-left:1rem !important; padding-right:1rem !important;}
+        [data-testid="stAlert"] {max-width:440px; margin:0 auto;}
+        [data-testid="stForm"] {max-width:440px; margin:0 auto; background:#fff; border:none !important; border-radius:18px; padding:2.4rem 2.4rem 2rem;
+            box-shadow:0 18px 60px rgba(0,20,60,.35);}
+        .lg-logo {width:190px; display:block; margin:0 0 1.6rem -6px;}
+        .lg-word {font-weight:700; letter-spacing:.3em; color:#002554; font-size:1.4rem; margin-bottom:1.4rem;}
+        .lg-kicker {color:#FF0066; font-size:.74rem; font-weight:700; letter-spacing:.14em; text-transform:uppercase;}
+        .lg-title {color:#002554; font-size:1.75rem; font-weight:700; line-height:1.15; margin:.35rem 0 .5rem;}
+        .lg-sub {color:#5B6B86; font-size:.92rem; line-height:1.45; margin-bottom:1.2rem;}
+        [data-testid="stForm"] [data-baseweb="input"], [data-testid="stForm"] [data-testid="stTextInputRootElement"] {border:1px solid #C9D2E3 !important; border-radius:10px !important; background:#F6F8FB !important;}
+        [data-testid="stForm"] button[kind="primaryFormSubmit"], [data-testid="stForm"] button[data-testid="stBaseButton-primaryFormSubmit"] {
+            background: linear-gradient(90deg, #002554, #FF0066) !important; border:none !important; border-radius:10px !important;
+            font-weight:600 !important; height:2.9rem;}
+        .lg-srcwrap {border-top:1px solid #E6EAF2; margin-top:1.3rem; padding-top:1rem;}
+        .lg-srclab {color:#8B9BB4; font-size:.7rem; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-bottom:.6rem;}
+        .lg-srcs {display:grid; grid-template-columns:1fr 1fr; gap:.55rem;}
+        .lg-src {display:flex; align-items:center; gap:.55rem; background:#F6F8FB; border-radius:10px; padding:.5rem .65rem;
+            color:#1B2D5B; font-size:.8rem; font-weight:500; line-height:1.2;}
+        .lg-src svg {flex:0 0 auto;}
+        .lg-foot {color:rgba(255,255,255,.8); font-size:.8rem; text-align:center; margin-top:1.4rem; letter-spacing:.04em;}
+        </style>
+        """, unsafe_allow_html=True)
+        if _T27:
+            st.markdown(_theme.CSS, unsafe_allow_html=True)
+        _mid = st.container()
+        with _mid:
+            with st.form("login", border=False):
+                st.markdown(f'{_logo}<div class="lg-title">Linkbuilding Dashboard</div>'
+                            '<div class="lg-sub">What our link campaigns do for your visibility in Google. '
+                            'Enter the password you received from Artefact.</div>', unsafe_allow_html=True)
+                pwd = st.text_input("Password", type="password", label_visibility="collapsed", placeholder="Password")
+                submitted = st.form_submit_button("Sign in", width="stretch", type="primary")
+                st.markdown(_sources_html(), unsafe_allow_html=True)
+            st.markdown('<div class="lg-foot">Artefact · Data &amp; AI consulting</div>', unsafe_allow_html=True)
     if submitted:
         if pwd and pwd in pmap:                   # one app, several clients: the password picks the client
             st.session_state["_authenticated"] = True
             st.session_state["_client"] = pmap[pwd]
+            _LOGIN_SLOT.empty()                   # the login screen is gone before the dashboard starts loading
             st.rerun()
         elif required and pwd == required:
             st.session_state["_authenticated"] = True
+            _LOGIN_SLOT.empty()
             st.rerun()
         else:
             with _mid:
@@ -251,6 +254,9 @@ def _access_mode() -> str:
     except Exception:
         return ""
 
+# First element of the page in every run. The login screen is drawn inside it; once signed in it stays empty, so no
+# greyed-out login form is left on screen while the dashboard loads.
+_LOGIN_SLOT = st.empty()
 _login_ok = _check_login()
 if _login_ok is False or (_login_ok is None and _access_mode() != "streamlit_viewers" and not _check_password()):
     st.stop()
@@ -425,8 +431,24 @@ try:
 except Exception:
     pass
 _boot = st.empty()
-_boot.info("⏳ Loading the dashboard — data is fetched from the sheet, Search Console and Analytics. "
-           "The first load can take a couple of minutes; after that it is fast.")
+_boot.markdown("""
+<style>
+.boot-wrap {display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+  min-height:58vh; padding:2rem 1rem;}
+.boot-dots {display:flex; gap:.55rem; margin-bottom:1.6rem;}
+.boot-dots span {width:11px; height:11px; border-radius:50%; background:#1B2D5B; opacity:.22; animation:boot-pulse 1.2s infinite ease-in-out;}
+.boot-dots span:nth-child(1) {background:#E5007D;}
+.boot-dots span:nth-child(2) {animation-delay:.18s;} .boot-dots span:nth-child(3) {animation-delay:.36s;}
+.boot-dots span:nth-child(4) {animation-delay:.54s;}
+@keyframes boot-pulse {0%, 80%, 100% {opacity:.22; transform:scale(.85);} 40% {opacity:1; transform:scale(1.15);}}
+.boot-title {font-size:1.7rem; font-weight:700; color:#1B2D5B; line-height:1.2;}
+.boot-sub {color:#5B6B86; font-size:.95rem; margin-top:.5rem; max-width:460px; line-height:1.5;}
+</style>
+<div class="boot-wrap"><div class="boot-dots"><span></span><span></span><span></span><span></span></div>
+<div class="boot-title section-title-plain">Loading your dashboard</div>
+<div class="boot-sub">Fetching the latest data from the link database, Search Console and Analytics.
+The first load can take a couple of minutes. After that it is fast.</div></div>
+""", unsafe_allow_html=True)
 
 # Resolve credentials path relative to project root — needed by Sheets, GSC API and GA4
 _creds_file = os.path.join(
