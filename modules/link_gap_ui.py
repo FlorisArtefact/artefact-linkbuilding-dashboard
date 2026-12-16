@@ -74,7 +74,7 @@ def render(cand: pd.DataFrame, serps: dict | None, strength: dict | None, link_p
         with st.expander("Competition per keyword: who ranks in the target group?"):
             pick = labels[st.selectbox("Keyword and page", list(labels), key="lg_pick")]
             d = detail[pick]
-            st.markdown(f"**{d['keyword']}** ({d['country'].upper()}), target: top {d['target']}. {d['note']}")
+            st.markdown(f"**{d['keyword']}** ({d['country'].upper()}), target: {d['target_name']}. {d['note']}")
             g = d["group"].copy()
             own = pd.DataFrame([{"Rank": d["own_rank"] if d["own_rank"] else float("nan"), "URL": pick,
                                  "Domain": lg.host(pick) + (" (our page)" if d["own_rank"] else " (our page, outside the top 10)"),

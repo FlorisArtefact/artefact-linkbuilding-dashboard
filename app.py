@@ -424,10 +424,16 @@ _ON_CLOUD = os.path.abspath(__file__).replace("\\", "/").startswith("/mount/src"
 CLIENT_MODE = str(_vm or os.getenv("VIEW_MODE") or config.get("view_mode", "client" if _ON_CLOUD else "admin")).strip().lower() == "client"
 from modules import ahrefs_ui as _ahrefs_ui
 _ahrefs_ui.set_client_view(CLIENT_MODE)
-# Hosted copy: Ahrefs results come from a stored snapshot in the secrets (the hosted app never calls Ahrefs itself).
+# Hosted copy: Ahrefs results start from a stored snapshot in the secrets. With an [ahrefs] block (api_key, enabled)
+# the client can refresh them from the sidebar, once per week.
 try:
     for _sn in dict(st.secrets.get("ahrefs_snapshots", {})).values():
         _ahrefs_guard.load_snapshot(_sn)
+    _as = dict(st.secrets.get("ahrefs", {}))
+    if _as.get("api_key") and not os.getenv("AHREFS_API_KEY"):
+        os.environ["AHREFS_API_KEY"] = str(_as["api_key"])
+    if _as.get("enabled") and not os.getenv("AHREFS_ENABLED"):
+        os.environ["AHREFS_ENABLED"] = "1"
 except Exception:
     pass
 _boot = st.empty()
@@ -501,6 +507,8 @@ with st.sidebar:
         excel_source = _dp if (not use_sheets and not demo_mode and _dp and os.path.exists(_dp)) else None
         # no key on the hosted app: "stored" only switches the Ahrefs blocks on, they then read the snapshot
         ahrefs_key = os.getenv("AHREFS_API_KEY", "") or ("stored" if _ahrefs_guard.has_snapshot() else "")
+        if not demo_mode and os.getenv("AHREFS_API_KEY", ""):
+            _ahrefs_ui.render_client_refresh()
         use_gsc_api = gsc_api_available(config, _creds_file)
         gsc_csv = None
         use_ga4 = ga4_available(config, _creds_file)
@@ -1835,4 +1843,5 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 
+st.session_state.pop("_ahrefs_refresh", None)      # a client refresh applies to one run
 _boot.empty()   # loading notice is gone once the whole page is built

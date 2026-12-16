@@ -78,7 +78,8 @@ def estimate(serp_rows: list | None, own_host: str, own_refdomains=None, own_dr=
     if dr is None and len(mine):
         dr = _num(mine["DR"].iloc[0])
     tgt = int(target or target_group(position if position is not None else own_rank, len(org)))
-    out = {"ok": False, "target": tgt, "group": org.iloc[:0], "own_refdomains": rd, "own_dr": dr, "own_rank": own_rank,
+    name = "the top 3" if tgt <= 3 else "page 1"        # page 1 = the organic results Ahrefs returns (up to 10)
+    out = {"ok": False, "target": tgt, "target_name": name, "group": org.iloc[:0], "own_refdomains": rd, "own_dr": dr, "own_rank": own_rank,
            "median": None, "lowest": None, "needed": None, "needed_low": None, "median_dr": None, "status": "", "note": ""}
     comp = org[(org["Domain"] != own_host) & (org["Rank"] <= tgt)] if own_host else org[org["Rank"] <= tgt]
     comp = comp[comp["Referring domains"].notna()]
@@ -98,25 +99,28 @@ def estimate(serp_rows: list | None, own_host: str, own_refdomains=None, own_dr=
     stronger = med_dr is not None and dr is not None and med_dr - dr >= DR_GAP
     pos = _num(position)
     if (own_rank is not None and own_rank <= tgt) or (pos is not None and pos <= tgt + 0.5):
-        out.update(needed=0, needed_low=0, status=f"Already in the top {tgt}")
-        out["note"] = (f"The page already ranks in the top {tgt} for this keyword (our page: {rd:.0f} referring domains, "
-                       f"the others in the top {tgt}: {med:.0f} typical). New links here are for holding the position.")
+        out.update(needed=0, needed_low=0, status=("Already in the top 3" if tgt <= 3 else "Already on page 1"))
+        out["note"] = (f"The page already ranks in {name} for this keyword (our page: {rd:.0f} referring domains, "
+                       f"the others in {name}: {med:.0f} typical). New links here are for holding the position.")
         return out
-    if needed == 0:
+    if needed == 0 and stronger:
+        out["status"] = "Domain strength is the gap"
+        out["note"] = (f"The page already has as many referring domains ({rd:.0f}) as the typical page in {name} "
+                       f"({med:.0f}), but the competing domains are stronger overall (Domain Rating {med_dr:.0f} against "
+                       f"{dr:.0f}). Links that build the authority of the whole site help here; extra links to this page "
+                       "alone are unlikely to be what is missing. Also check content and internal links.")
+    elif needed == 0:
         out["status"] = "Links are not the gap"
-        out["note"] = (f"The page already has as many referring domains ({rd:.0f}) as the typical page in the top {tgt} "
+        out["note"] = (f"The page already has as many referring domains ({rd:.0f}) as the typical page in {name} "
                        f"({med:.0f}). More links are unlikely to be what is missing: look at content, internal links "
                        "and technique first.")
     else:
         out["status"] = "Link gap"
-        out["note"] = (f"Pages in the top {tgt} have {med:.0f} referring domains (typical) and at least {low:.0f}; "
+        out["note"] = (f"Pages in {name} have {med:.0f} referring domains (typical) and at least {low:.0f}; "
                        f"our page has {rd:.0f}.")
-    if stronger and needed == 0:
-        out["note"] += (f" The competing domains are stronger overall (DR {med_dr:.0f} against {dr:.0f}), which can be "
-                        "part of the reason: that is helped by links to the whole site, not to this page alone.")
-    elif stronger:
-        out["note"] += (f" The competing domains are also stronger overall (DR {med_dr:.0f} against {dr:.0f}), so count on "
-                        "the upper end of the range.")
+        if stronger:
+            out["note"] += (f" The competing domains are also stronger overall (DR {med_dr:.0f} against {dr:.0f}), so "
+                            "count on the upper end of the range.")
     return out
 
 
@@ -137,7 +141,7 @@ def table(candidates: pd.DataFrame, serps: dict, strength: dict, link_price: flo
             continue
         lo, hi = sorted((e["needed_low"], e["needed"]))
         row = {"Page": c["Page"], "Main keyword": c["Keyword"], "Position now": c.get("Position"),
-               "Target": f"Top {e['target']}",
+               "Target": "Top 3" if e["target"] <= 3 else "Page 1",
                "Extra links needed (est.)": (f"{hi}" if lo == hi else f"{lo}-{hi}"), "_needed": hi,
                "Our referring domains": e["own_refdomains"], "Typical in target group": e["median"],
                "Est. budget": (hi * link_price if link_price else None), "Read as": e["status"],

@@ -57,7 +57,8 @@ def min_days_between() -> int:
 def refresh_info(s: dict | None = None) -> dict:
     """last = start of the latest refresh for this client; locked = a new refresh is not allowed yet."""
     s = s if s is not None else _read_state()
-    last = float(s.get("refresh", {}).get(CLIENT, 0) or 0)
+    # the newest stored result also counts: a hosted app loses its state file on a restart, the snapshot remembers
+    last = max(float(s.get("refresh", {}).get(CLIENT, 0) or 0), last_stored_ts())
     now = time.time()
     open_ = bool(last) and now - last < REFRESH_WINDOW_MINUTES * 60
     nxt = last + min_days_between() * 86400 if last else 0
@@ -103,6 +104,7 @@ def cache_put(endpoint: str, params: dict, data) -> None:
         if is_stable(endpoint):
             _stable_path(endpoint, params).write_text(
                 json.dumps({"client": CLIENT, "endpoint": endpoint, "ts": time.time(), "data": data}), encoding="utf-8")
+            _TS_MEMO.clear()
     except Exception:
         pass
 
@@ -152,6 +154,31 @@ def stored_get(endpoint: str, params: dict):
     return (e["data"], e.get("ts")) if e else (None, None)
 
 
+_TS_MEMO: dict = {}
+
+
+def last_stored_ts(client: str | None = None) -> float:
+    """When the newest stored result of this client was fetched (0 when there is none). Remembered for a few seconds."""
+    c = client or CLIENT
+    k = (str(CACHE_DIR), c)
+    m = _TS_MEMO.get(k)
+    if m and time.time() - m[0] < 20:
+        return m[1]
+    ts = 0.0
+    for p in CACHE_DIR.glob("latest-*.json") if CACHE_DIR.exists() else []:
+        try:
+            j = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if j.get("client") == c:
+            ts = max(ts, float(j.get("ts") or 0))
+    for e in _SNAPSHOT.values():
+        if e.get("c") == c:
+            ts = max(ts, float(e.get("ts") or 0))
+    _TS_MEMO[k] = (time.time(), ts)
+    return ts
+
+
 def stored_all(endpoint: str) -> list:
     """Every stored result of one report, oldest first: [(timestamp, data)]. Disk results of this client plus the
     snapshot. Used where the request itself changes over time (a page list that grows)."""
@@ -180,7 +207,7 @@ def export_snapshot(client: str | None = None) -> str:
         except Exception:
             continue
         if j.get("client") == (client or CLIENT):
-            out[p.stem[len("latest-"):]] = {"ts": j.get("ts"), "ep": j.get("endpoint"), "data": j["data"]}
+            out[p.stem[len("latest-"):]] = {"ts": j.get("ts"), "ep": j.get("endpoint"), "c": j.get("client"), "data": j["data"]}
     if not out:
         return ""
     return base64.b64encode(zlib.compress(json.dumps(out, separators=(",", ":")).encode(), 9)).decode()
@@ -199,6 +226,7 @@ def load_snapshot(text: str) -> int:
     except Exception:
         return 0
     _LOADED.add(h)
+    _TS_MEMO.clear()
     n = 0
     for k, e in d.items():
         if isinstance(e, dict) and "data" in e:

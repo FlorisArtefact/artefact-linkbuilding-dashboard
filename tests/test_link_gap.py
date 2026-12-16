@@ -39,6 +39,8 @@ def test_estimate_gap_to_top3_uses_median_and_weakest():
 def test_estimate_no_gap_says_links_are_not_the_problem():
     e = lg.estimate(_serp(), "ours.nl", own_refdomains=25, own_dr=50, position=7)
     assert e["needed"] == 0 and e["status"] == "Links are not the gap"
+    e = lg.estimate(_serp(), "ours.nl", own_refdomains=25, own_dr=30, position=7)       # same links, weaker domain
+    assert e["needed"] == 0 and e["status"] == "Domain strength is the gap"
 
 
 def test_page_already_in_target_group_needs_no_links():
