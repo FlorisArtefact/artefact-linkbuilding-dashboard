@@ -93,6 +93,13 @@ def render_growth_section(per_lang: dict, categories: dict | None, currency: str
 
     fig = go.Figure()
     if series_dom is not None:
+        # Show from January of the year before the first link: one full comparison year, without older peaks
+        # that would dominate the scale.
+        _first = (pd.to_datetime(link_rows["LL Date"], errors="coerce").min()
+                  if not link_rows.empty and "LL Date" in link_rows.columns else pd.NaT)
+        _cut = None if pd.isna(_first) else pd.Timestamp(year=_first.year - 1, month=1, day=1)
+        if _cut is not None and (series_dom.index >= _cut).any():
+            series_dom = series_dom[series_dom.index >= _cut]
         if scope == "Domain":
             fig.add_trace(go.Scatter(x=series_dom.index, y=series_dom.values, name="Whole domain", mode="lines+markers",
                                      line=dict(color=NAVY, width=3)))
@@ -116,6 +123,8 @@ def render_growth_section(per_lang: dict, categories: dict | None, currency: str
                 s = series_pages.get((r["Market"], r["path"]))
                 if s is not None:
                     total = s if total is None else total.add(s, fill_value=0)
+            if total is not None and _cut is not None and (total.index >= _cut).any():
+                total = total[total.index >= _cut]
             if total is not None:
                 fig.add_trace(go.Scatter(x=total.index, y=total.values, name=pick_cat or pick_url, mode="lines+markers",
                                          line=dict(color=PINK, width=3)))
