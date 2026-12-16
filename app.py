@@ -230,6 +230,7 @@ def _check_password() -> bool:
                 submitted = st.form_submit_button("Sign in", width="stretch", type="primary")
                 st.markdown(_sources_html(), unsafe_allow_html=True)
             st.markdown('<div class="lg-foot">Artefact · Data &amp; AI consulting</div>', unsafe_allow_html=True)
+        _theme.login_motion()
     if submitted:
         if pwd and pwd in pmap:                   # one app, several clients: the password picks the client
             st.session_state["_authenticated"] = True

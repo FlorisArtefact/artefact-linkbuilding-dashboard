@@ -89,6 +89,12 @@ CSS = """
   radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.5px) !important; background-size:16px 16px !important;
   background-repeat:repeat !important; background-position:0 0 !important;}}
 .lg-foot {color:rgba(255,255,255,.7) !important;}
+/* the live canvas draws the shape itself: keep only the fine grid from the CSS */
+.stApp.lb-motion:has([data-testid="stForm"] .lg-title) {background-image:
+  radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.5px) !important; background-size:16px 16px !important;
+  background-repeat:repeat !important; background-position:0 0 !important;}
+.stApp:has([data-testid="stForm"] .lg-title) iframe {display:block; height:0 !important;}
+.stApp:has([data-testid="stForm"] .lg-title) [data-testid="stElementContainer"]:has(iframe) {height:0; margin:0;}
 [data-testid="stForm"] {border-radius:6px !important; box-shadow:none !important;}
 .lg-src {border-radius:4px !important;}
 .t27-brand {display:flex; align-items:center; gap:.6rem; margin:0 0 .4rem;}
@@ -117,6 +123,91 @@ def _lambda_svg() -> str:
 
 
 CSS = CSS.replace("__LAMBDA__", base64.b64encode(_lambda_svg().encode()).decode())
+
+
+MOTION_JS = """
+<script>
+// The code runs in the page itself (not in this frame), so it keeps running and can clean up after the frame is gone.
+function lbMain() {
+  var P = window, D = document;
+  if (P.matchMedia && P.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var app = D.querySelector('.stApp');
+  if (!app || D.getElementById('lb-bg')) return;
+  var c = D.createElement('canvas');
+  c.id = 'lb-bg';
+  c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:0;pointer-events:none;';
+  app.insertBefore(c, app.firstChild);
+  app.classList.add('lb-motion');
+  var ctx = c.getContext('2d'), dpr = Math.min(P.devicePixelRatio || 1, 2);
+  var W = 0, H = 0, dots = [], mx = -9999, my = -9999, cx = -9999, cy = -9999, GRID = 16;
+  function build() {
+    W = P.innerWidth; H = P.innerHeight;
+    c.width = W * dpr; c.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    dots = [];
+    if (W < 1200) return;
+    var w = Math.min(W * 0.30, 480), s = w / 700, h = 680 * s, ox = W - W * 0.04 - w, oy = (H - h) / 2;
+    for (var y = 10; y < 680; y += 20) {
+      var r = (2.4 + 4.2 * (y / 680)) * s, out = 60 + (y / 680) * 290, inn = Math.max(0, (y - 190) / 490) * 215;
+      for (var x = 10; x < 700; x += 20) {
+        var d = Math.abs(x - 350);
+        if (d >= inn && d <= out) dots.push({hx: ox + x * s, hy: oy + y * s, x: ox + x * s, y: oy + y * s, vx: 0, vy: 0, r: r});
+      }
+    }
+  }
+  function frame() {
+    if (!D.querySelector('.lg-title')) {            // signed in: clean up
+      c.remove(); app.classList.remove('lb-motion');
+      P.removeEventListener('mousemove', move); P.removeEventListener('resize', build);
+      return;
+    }
+    ctx.clearRect(0, 0, W, H);
+    cx += (mx - cx) * 0.18; cy += (my - cy) * 0.18;
+    // the fine grid lights up around the pointer
+    var R = 150, gx0 = Math.floor((cx - R) / GRID) * GRID, gy0 = Math.floor((cy - R) / GRID) * GRID;
+    for (var gx = gx0; gx <= cx + R; gx += GRID) for (var gy = gy0; gy <= cy + R; gy += GRID) {
+      var px = gx + GRID / 2, py = gy + GRID / 2, dd = Math.hypot(px - cx, py - cy);
+      if (dd > R) continue;
+      var k = 1 - dd / R;
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.10 + 0.55 * k * k).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(px, py, 1 + 1.6 * k * k, 0, 6.2832); ctx.fill();
+    }
+    // the dotted shape: dots move away from the pointer and spring back
+    for (var i = 0; i < dots.length; i++) {
+      var p = dots[i], dx = p.x - mx, dy = p.y - my, dist = Math.hypot(dx, dy) || 1, RR = 120, near = 0;
+      if (dist < RR) { near = 1 - dist / RR; p.vx += (dx / dist) * near * 2.2; p.vy += (dy / dist) * near * 2.2; }
+      p.vx += (p.hx - p.x) * 0.06; p.vy += (p.hy - p.y) * 0.06; p.vx *= 0.82; p.vy *= 0.82; p.x += p.vx; p.y += p.vy;
+      ctx.fillStyle = near > 0.05 ? 'rgba(255,' + Math.round(255 - 155 * near) + ',' + Math.round(255 - 201 * near) + ',.95)' : 'rgba(255,255,255,.92)';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 + 0.35 * near), 0, 6.2832); ctx.fill();
+    }
+    // the orange signal dot follows the pointer
+    if (cx > -999) { ctx.fillStyle = '#FF6436'; ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, 6.2832); ctx.fill(); }
+    P.requestAnimationFrame(frame);
+  }
+  function move(e) { mx = e.clientX; my = e.clientY; if (cx < -999) { cx = mx; cy = my; } }
+  P.addEventListener('mousemove', move, {passive: true});
+  P.addEventListener('resize', build);
+  build(); P.requestAnimationFrame(frame);
+}
+try {
+  var PD = window.parent.document, tag = PD.createElement('script');
+  tag.textContent = '(' + lbMain.toString() + ')();';
+  PD.head.appendChild(tag); tag.remove();
+} catch (e) {}
+</script>
+"""
+
+
+def login_motion() -> None:
+    """Login screen only: the background reacts to the pointer, like on the Artefact site. The dots of the shape move
+    away and spring back, the fine grid lights up and an orange dot follows. Without scripts (or with reduced motion)
+    the static background of the CSS stays."""
+    if not active():
+        return
+    try:
+        import streamlit.components.v1 as components
+        components.html(MOTION_JS, height=0)
+    except Exception:
+        pass
 
 
 def install() -> None:
