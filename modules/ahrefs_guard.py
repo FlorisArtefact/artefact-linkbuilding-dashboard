@@ -42,9 +42,11 @@ def monthly_budget() -> int:
 
 
 def estimate_units(endpoint: str, data) -> int:
-    """Measured 2026-11-04: any request costs at least 50 units; keyword rows cost ~12 each (keyword+position+traffic)."""
-    rows = len(data.get("keywords", [])) if isinstance(data, dict) else 0
-    return max(50, rows * 12)
+    """Fallback when Ahrefs does not report the cost in the response headers. Any request costs at least 50 units;
+    keyword rows ~12 each (measured 2026-11-04), SERP rows 10 and batch rows 8 (sum of the selected fields, Ahrefs docs)."""
+    if not isinstance(data, dict):
+        return 50
+    return max(50, len(data.get("keywords", [])) * 12, len(data.get("positions", [])) * 10, len(data.get("targets", [])) * 8)
 
 
 def min_days_between() -> int:
@@ -98,8 +100,116 @@ def cache_put(endpoint: str, params: dict, data) -> None:
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         _path(endpoint, params).write_text(json.dumps(data), encoding="utf-8")
+        if is_stable(endpoint):
+            _stable_path(endpoint, params).write_text(
+                json.dumps({"client": CLIENT, "endpoint": endpoint, "ts": time.time(), "data": data}), encoding="utf-8")
     except Exception:
         pass
+
+
+# ── Latest stored result, whatever its age ────────────────────────────────────
+# For a few slow-moving reports the dashboard keeps showing the last result it has: the weekly/monthly date in the
+# request (and the 30-day cache) would otherwise make a chart disappear until someone pays for a refresh. The same
+# results can be bundled into one text line (a "snapshot") for a hosted copy of the app that never calls Ahrefs.
+STABLE_ENDPOINTS = ("site-explorer/domain-rating-history", "site-explorer/refdomains-history",
+                    "site-explorer/metrics-history", "serp-overview/serp-overview", "batch-analysis/batch-analysis")
+_VOLATILE = ("date", "date_from", "date_to", "_week")
+_SNAPSHOT: dict = {}
+_LOADED: set = set()
+
+
+def is_stable(endpoint: str) -> bool:
+    return endpoint in STABLE_ENDPOINTS
+
+
+def stable_key(endpoint: str, params: dict) -> str:
+    return _key(endpoint, {k: v for k, v in params.items() if k not in _VOLATILE})
+
+
+def _stable_path(endpoint: str, params: dict) -> Path:
+    return CACHE_DIR / f"latest-{stable_key(endpoint, params)}.json"
+
+
+def stored_get(endpoint: str, params: dict):
+    """(data, timestamp) of the latest stored result: fresh cache, else the last result on disk, else the snapshot.
+    (None, None) when nothing is stored. Never makes a request."""
+    d = cache_get(endpoint, params)
+    if d is not None:
+        try:
+            return d, _path(endpoint, params).stat().st_mtime
+        except Exception:
+            return d, None
+    if not is_stable(endpoint):
+        return None, None
+    try:
+        p = _stable_path(endpoint, params)
+        if p.exists():
+            j = json.loads(p.read_text(encoding="utf-8"))
+            return j["data"], j.get("ts")
+    except Exception:
+        pass
+    e = _SNAPSHOT.get(stable_key(endpoint, params))
+    return (e["data"], e.get("ts")) if e else (None, None)
+
+
+def stored_all(endpoint: str) -> list:
+    """Every stored result of one report, oldest first: [(timestamp, data)]. Disk results of this client plus the
+    snapshot. Used where the request itself changes over time (a page list that grows)."""
+    found = {}
+    for p in sorted(CACHE_DIR.glob("latest-*.json")) if CACHE_DIR.exists() else []:
+        try:
+            j = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if j.get("endpoint") == endpoint and j.get("client") == CLIENT:
+            found[p.stem[len("latest-"):]] = (j.get("ts") or 0, j["data"])
+    for k, e in _SNAPSHOT.items():
+        if e.get("ep") == endpoint and k not in found:
+            found[k] = (e.get("ts") or 0, e["data"])
+    return sorted(found.values(), key=lambda x: x[0])
+
+
+def export_snapshot(client: str | None = None) -> str:
+    """All latest stored results of one client as one compact text line (zlib + base64). '' when there are none."""
+    import base64
+    import zlib
+    out = {}
+    for p in sorted(CACHE_DIR.glob("latest-*.json")) if CACHE_DIR.exists() else []:
+        try:
+            j = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if j.get("client") == (client or CLIENT):
+            out[p.stem[len("latest-"):]] = {"ts": j.get("ts"), "ep": j.get("endpoint"), "data": j["data"]}
+    if not out:
+        return ""
+    return base64.b64encode(zlib.compress(json.dumps(out, separators=(",", ":")).encode(), 9)).decode()
+
+
+def load_snapshot(text: str) -> int:
+    """Add a snapshot line to the in-memory store (newest result per key wins). Returns the number of results read.
+    Keys are specific to a domain, page list or keyword, so snapshots of several clients can live side by side."""
+    import base64
+    import zlib
+    h = hashlib.sha1(str(text).encode()).hexdigest()
+    if h in _LOADED:                      # the app reruns on every click: read each snapshot once
+        return 0
+    try:
+        d = json.loads(zlib.decompress(base64.b64decode(str(text).strip())).decode())
+    except Exception:
+        return 0
+    _LOADED.add(h)
+    n = 0
+    for k, e in d.items():
+        if isinstance(e, dict) and "data" in e:
+            if k not in _SNAPSHOT or (e.get("ts") or 0) >= (_SNAPSHOT[k].get("ts") or 0):
+                _SNAPSHOT[k] = e
+            n += 1
+    return n
+
+
+def has_snapshot() -> bool:
+    return bool(_SNAPSHOT)
 
 
 def _state_file() -> Path:

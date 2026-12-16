@@ -30,25 +30,46 @@ def snapshot_dates(months: int) -> list:
     return [_month_start(months), _week_start()]
 
 
-def guarded_get(api_key: str, endpoint: str, params: dict, timeout: int = 25) -> dict:
-    """One Ahrefs GET: disk cache first, then at most 2 real attempts. Never retries a rate limit/credit error;
-    it trips the circuit breaker instead. Raises RuntimeError (AhrefsBlocked) when it cannot deliver."""
+class NotStored(RuntimeError):
+    """Raised in offline mode when there is no stored result for a request."""
+
+
+def guarded_get(api_key: str, endpoint: str, params: dict, timeout: int = 25, method: str = "GET",
+                offline: bool = False) -> dict:
+    """One Ahrefs request: disk cache first, then at most 2 real attempts. Never retries a rate limit/credit error;
+    it trips the circuit breaker instead. Raises RuntimeError (AhrefsBlocked) when it cannot deliver.
+    Keys starting with '_' only make the cache key (they are not sent). method='POST' sends the params as JSON.
+    offline=True never calls Ahrefs: it returns the latest stored result or raises NotStored."""
+    if offline:
+        data, _ts = guard.stored_get(endpoint, params)
+        if data is None:
+            raise NotStored(f"No stored Ahrefs result for {endpoint}")
+        return data
     cached = guard.cache_get(endpoint, params)
     if cached is not None:
         return cached
+    send = {k: v for k, v in params.items() if not str(k).startswith("_")}
     last = None
     for _attempt in range(2):
         guard.check_allowed()
         guard.register_call()
         try:
-            resp = requests.get(f"{AHREFS_BASE}/{endpoint}", headers={"Authorization": f"Bearer {api_key}"},
-                                params=params, timeout=timeout)
+            if method == "POST":
+                resp = requests.post(f"{AHREFS_BASE}/{endpoint}", json=send, timeout=timeout,
+                                     headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"})
+            else:
+                resp = requests.get(f"{AHREFS_BASE}/{endpoint}", headers={"Authorization": f"Bearer {api_key}"},
+                                    params=send, timeout=timeout)
         except Exception as e:                      # network hiccup
             last = type(e).__name__
             continue
         if resp.status_code == 200:
             data = resp.json()
-            guard.register_units(guard.estimate_units(endpoint, data))
+            try:      # Ahrefs reports the real cost of the request; fall back to an estimate without the header
+                units = int(float((getattr(resp, "headers", None) or {}).get("x-api-units-cost-total") or 0))
+            except (TypeError, ValueError):
+                units = 0
+            guard.register_units(units or guard.estimate_units(endpoint, data))
             guard.cache_put(endpoint, params, data)
             return data
         last = f"HTTP {resp.status_code}"
@@ -187,11 +208,21 @@ def pending_domain_history(domains, months: int = 24) -> int:
     return n
 
 
-def get_domain_history(api_key: str, domain: str, months: int = 24) -> pd.DataFrame:
+def get_domain_history(api_key: str, domain: str, months: int = 24, offline: bool = False) -> pd.DataFrame:
     """Monthly Domain Rating, referring domains and Ahrefs organic-traffic estimate for the whole domain.
-    Columns: month, DR, Refdomains, OrgTraffic. 3 requests, stored afterwards. Raises when Ahrefs refuses."""
+    Columns: month, DR, Refdomains, OrgTraffic. 3 requests, stored afterwards. Raises when Ahrefs refuses.
+    offline=True only reads the latest stored results (parts that are not stored are left out)."""
     eps, base = _domain_history_calls(domain, months)
-    dr, rd, mt = [guarded_get(api_key, f"site-explorer/{ep}", {**base, **extra}, timeout=30) for ep, extra in eps]
+    if offline:
+        res = []
+        for ep, extra in eps:
+            try:
+                res.append(guarded_get(api_key, f"site-explorer/{ep}", {**base, **extra}, offline=True))
+            except NotStored:
+                res.append({})
+        dr, rd, mt = res
+    else:
+        dr, rd, mt = [guarded_get(api_key, f"site-explorer/{ep}", {**base, **extra}, timeout=30) for ep, extra in eps]
     frames = []
     for key, col, js in (("domain_ratings", "DR", dr), ("refdomains", "Refdomains", rd), ("metrics", "OrgTraffic", mt)):
         rows = js.get(key, [])
@@ -203,3 +234,73 @@ def get_domain_history(api_key: str, domain: str, months: int = 24) -> pd.DataFr
     if not frames:
         return pd.DataFrame()
     return pd.concat(frames, axis=1).reset_index().sort_values("month")
+
+
+# ── Competition per keyword and page strength (links needed, URL Rating) ──
+SERP_TOP = 10
+SERP_SELECT = "url,position,type,domain_rating,url_rating,refdomains"       # 10 units per row
+PAGE_SELECT = ["url", "url_rating", "refdomains", "domain_rating"]           # 8 units per row
+BATCH_MAX = 100
+SERP_UNITS = 150            # rough cost of one SERP request (10 organic rows + features), used for the 'costs about' text
+
+
+def _serp_call(keyword: str, country: str) -> tuple:
+    return "serp-overview/serp-overview", {"keyword": str(keyword).strip().lower(), "country": str(country).lower(),
+                                           "top_positions": SERP_TOP, "select": SERP_SELECT, "_week": _week_start()}
+
+
+def _batch_calls(urls) -> list:
+    u = sorted({str(x).strip() for x in urls if str(x).strip()})
+    return [("batch-analysis/batch-analysis",
+             {"select": PAGE_SELECT, "targets": [{"url": x, "mode": "exact", "protocol": "both"} for x in u[i:i + BATCH_MAX]],
+              "_week": _week_start()}) for i in range(0, len(u), BATCH_MAX)]
+
+
+def pending_serps(pairs) -> int:
+    """pairs: iterable of (keyword, country). Real requests still needed."""
+    return sum(1 for k, c in set(pairs) if not guard.cache_has(*_serp_call(k, c)))
+
+
+def pending_page_strength(urls) -> int:
+    return sum(1 for ep, p in _batch_calls(urls) if not guard.cache_has(ep, p))
+
+
+def get_serps(api_key: str, pairs, offline: bool = False) -> dict:
+    """{(keyword, country): [rows]} with rows {url, position, type, domain_rating, url_rating, refdomains}.
+    Sequential: stops at the first refusal. offline=True returns only what is stored."""
+    out = {}
+    for k, c in sorted(set(pairs)):
+        ep, p = _serp_call(k, c)
+        try:
+            out[(k, c)] = guarded_get(api_key, ep, p, timeout=40, offline=offline).get("positions", []) or []
+        except NotStored:
+            continue
+    return out
+
+
+def get_page_strength(api_key: str, urls, offline: bool = False) -> dict:
+    """{url: {'ur', 'refdomains', 'dr'}} for our own pages: one request per 100 pages."""
+    out = {}
+    if offline:      # the page list changes when links are added, so read every stored result (newest wins)
+        for _ts, data in guard.stored_all("batch-analysis/batch-analysis"):
+            for r in (data or {}).get("targets", []) or []:
+                if isinstance(r, dict) and r.get("url"):
+                    out[r["url"]] = {"ur": r.get("url_rating"), "refdomains": r.get("refdomains"), "dr": r.get("domain_rating")}
+        return out
+    for ep, p in _batch_calls(urls):
+        rows = guarded_get(api_key, ep, p, timeout=60, method="POST").get("targets", []) or []
+        sent = [t["url"] for t in p["targets"]]
+        for i, r in enumerate(rows):
+            if not isinstance(r, dict):
+                continue
+            u = r.get("url") or (sent[i] if i < len(sent) else None)      # rows come back in the order they were sent
+            if u:
+                out[u] = {"ur": r.get("url_rating"), "refdomains": r.get("refdomains"), "dr": r.get("domain_rating")}
+    return out
+
+
+def stored_age_days(calls) -> float | None:
+    """Age in days of the oldest stored result among the given (endpoint, params) calls. None when nothing is stored."""
+    import time
+    ts = [t for t in (guard.stored_get(ep, p)[1] for ep, p in calls) if t]
+    return (time.time() - min(ts)) / 86400 if ts else None

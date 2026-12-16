@@ -48,7 +48,7 @@ def render_budget_advice(client: str, period_label: str, overall_key: str, marke
                          targets: pd.DataFrame, pipeline: pd.DataFrame, pipeline_total: float, has_links: bool,
                          has_revenue: bool, currency: str = "€", market_names: dict | None = None,
                          allocation: pd.DataFrame | None = None, focus_set: bool = False,
-                         curve: dict | None = None, link_price: float | None = None) -> dict:
+                         curve: dict | None = None, link_price: float | None = None, after_pages=None) -> dict:
     st.markdown(_CSS, unsafe_allow_html=True)
     acts = pages["_action"].value_counts().to_dict() if pages is not None and not pages.empty else {}
     al = allocation if allocation is not None else pd.DataFrame()
@@ -159,6 +159,8 @@ def render_budget_advice(client: str, period_label: str, overall_key: str, marke
             "Development": st.column_config.TextColumn("Revenue development",
                                                        help="Year-over-year growth now vs. before the first link."),
         })
+        if after_pages is not None:      # competition comparison: how many links to the target position
+            after_pages()
 
     # ── 3. Pipeline value ─────────────────────────────────────────────────────
     if pipeline is not None and not pipeline.empty:

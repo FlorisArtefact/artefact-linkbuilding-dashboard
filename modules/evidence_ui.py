@@ -161,6 +161,55 @@ def _yoy_chart(pv: pd.DataFrame, links_df: pd.DataFrame, start, title: str, even
     return fig
 
 
+MARKET_COLORS = ["#1B2D5B", "#E5007D", "#00B4C8", "#1B2D5B", "#E5007D", "#00B4C8"]
+
+
+def dr_by_market(history: dict, langs: list, per_lang: dict, domains: dict) -> pd.DataFrame:
+    """Domain Rating per market: at the first link, now, and the change. One row per market with Ahrefs history."""
+    rows = []
+    for l in langs:
+        h = history.get(l)
+        if h is None or h.empty or "DR" not in h or not h["DR"].notna().any():
+            continue
+        h = h.dropna(subset=["DR"]).sort_values("month")
+        start = ev.campaign_start(per_lang.get(l, {}).get("links"))
+        before = h[h["month"] <= start] if start is not None else h.iloc[:0]
+        ref = before.iloc[-1] if len(before) else h.iloc[0]
+        last = h.iloc[-1]
+        row = {"Market": l, "Domain": domains.get(l, ""), "First link": start, "DR at first link": float(ref["DR"]),
+               "DR now": float(last["DR"]), "Change": float(last["DR"] - ref["DR"])}
+        if "Refdomains" in h and pd.notna(last.get("Refdomains")) and pd.notna(ref.get("Refdomains")):
+            row["Referring domains at first link"] = float(ref["Refdomains"])
+            row["Referring domains now"] = float(last["Refdomains"])
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _dr_markets_chart(history: dict, langs: list, per_lang: dict, flags: dict) -> go.Figure:
+    fig = go.Figure()
+    for i, l in enumerate(langs):
+        h = history.get(l)
+        if h is None or h.empty or "DR" not in h or not h["DR"].notna().any():
+            continue
+        h = h.dropna(subset=["DR"]).sort_values("month")
+        col = MARKET_COLORS[i % len(MARKET_COLORS)]
+        dash = ["solid", "solid", "solid", "dash", "dot", "dashdot"][i % 6]      # also readable without colour
+        fig.add_trace(go.Scatter(x=h["month"], y=h["DR"], name=f"{flags.get(l, '')} {l}".strip(), mode="lines+markers",
+                                 line=dict(color=col, width=3, dash=dash), marker=dict(size=5)))
+        start = ev.campaign_start(per_lang.get(l, {}).get("links"))
+        at = h[h["month"] <= start] if start is not None else h.iloc[:0]
+        if len(at):      # open circle: the month of the first link in this market
+            fig.add_trace(go.Scatter(x=[at.iloc[-1]["month"]], y=[at.iloc[-1]["DR"]], mode="markers", showlegend=False,
+                                     hoverinfo="skip", marker=dict(size=13, color=WHITE, line=dict(color=col, width=3))))
+    fig.update_layout(title=dict(text="Domain Rating per market (open circle = first link in that market)",
+                                 font=dict(size=13, color=NAVY)),
+                      height=340, paper_bgcolor=WHITE, plot_bgcolor=WHITE, font=dict(family="Roboto", color=NAVY, size=11),
+                      margin=dict(t=50, b=30, l=50, r=20), legend=dict(orientation="h", y=-0.15), hovermode="x unified",
+                      yaxis=dict(title="Domain Rating (0-100)", gridcolor="#E8ECF2", zeroline=False),
+                      xaxis=dict(showgrid=False))
+    return fig
+
+
 def _authority_chart(h: pd.DataFrame, start) -> go.Figure:
     fig = go.Figure()
     if "Refdomains" in h and h["Refdomains"].notna().any():
@@ -303,6 +352,22 @@ def render_evidence_section(per_lang: dict, langs: list, domains: dict, history:
     st.markdown('<div class="section-title">The whole domain: authority and search visibility</div>', unsafe_allow_html=True)
     st.markdown('<div class="section-hint">Links also lift the entire site. Authority and total visibility show that part of the story, '
                 'including links to the homepage.</div>', unsafe_allow_html=True)
+    drm = dr_by_market(history, langs, per_lang, domains)
+    if not drm.empty:
+        st.markdown("**Domain Rating development per market**")
+        st.plotly_chart(_dr_markets_chart(history, langs, per_lang, flags), width="stretch")
+        show = drm.copy()
+        show["Market"] = show["Market"].map(lambda l: f"{flags.get(l, '')} {l}".strip())
+        st.dataframe(show, width="stretch", hide_index=True, column_config={
+            "First link": st.column_config.DateColumn("First link", format="MMM YYYY"),
+            "DR at first link": st.column_config.NumberColumn(format="%.0f"),
+            "DR now": st.column_config.NumberColumn(format="%.0f"),
+            "Change": st.column_config.NumberColumn("Change in DR", format="%+.0f"),
+            "Referring domains at first link": st.column_config.NumberColumn(format="%,.0f"),
+            "Referring domains now": st.column_config.NumberColumn(format="%,.0f")})
+        st.caption("Source: Ahrefs, one point per month, each market has its own domain. Domain Rating is logarithmic: "
+                   "every next point takes more referring domains than the one before, and links outside this campaign "
+                   "count too. Details per domain are below." + (" **DEMO DATA.**" if demo_mode else ""))
     dom_market = market if market in langs else (langs[0] if langs else None)
     if len(langs) > 1:
         dom_market = st.selectbox("Domain", langs, index=langs.index(dom_market) if dom_market in langs else 0,

@@ -85,14 +85,14 @@ st.set_page_config(
     initial_sidebar_state="auto",   # open on desktop, closed on phones (otherwise it covers the dashboard)
 )
 
-# ── Optional second look: Artefact 2027 brand, per session via ?theme=2027 (default look is untouched) ──
+# ── Look: the Artefact 2027 brand is the default; the earlier look stays available per session via ?theme=classic ──
 from modules import theme as _theme
 _theme.install()
 try:
     _tq = st.query_params.get("theme", "")
-    if _tq == "2027":
-        st.session_state["_theme"] = "2027"
-    elif _tq == "classic":
+    if _tq == "classic":
+        st.session_state["_theme"] = "classic"
+    elif _tq == "2027":
         st.session_state.pop("_theme", None)
 except Exception:
     pass
@@ -418,6 +418,12 @@ _ON_CLOUD = os.path.abspath(__file__).replace("\\", "/").startswith("/mount/src"
 CLIENT_MODE = str(_vm or os.getenv("VIEW_MODE") or config.get("view_mode", "client" if _ON_CLOUD else "admin")).strip().lower() == "client"
 from modules import ahrefs_ui as _ahrefs_ui
 _ahrefs_ui.set_client_view(CLIENT_MODE)
+# Hosted copy: Ahrefs results come from a stored snapshot in the secrets (the hosted app never calls Ahrefs itself).
+try:
+    for _sn in dict(st.secrets.get("ahrefs_snapshots", {})).values():
+        _ahrefs_guard.load_snapshot(_sn)
+except Exception:
+    pass
 _boot = st.empty()
 _boot.info("⏳ Loading the dashboard — data is fetched from the sheet, Search Console and Analytics. "
            "The first load can take a couple of minutes; after that it is fast.")
@@ -471,7 +477,8 @@ with st.sidebar:
         use_sheets = sheets_available(config) and not demo_mode
         _dp = config.get("excel_path", "")
         excel_source = _dp if (not use_sheets and not demo_mode and _dp and os.path.exists(_dp)) else None
-        ahrefs_key = os.getenv("AHREFS_API_KEY", "")
+        # no key on the hosted app: "stored" only switches the Ahrefs blocks on, they then read the snapshot
+        ahrefs_key = os.getenv("AHREFS_API_KEY", "") or ("stored" if _ahrefs_guard.has_snapshot() else "")
         use_gsc_api = gsc_api_available(config, _creds_file)
         gsc_csv = None
         use_ga4 = ga4_available(config, _creds_file)
@@ -525,6 +532,7 @@ with st.sidebar:
         if ahrefs_ok and not demo_mode:
             from modules.ahrefs_ui import render_status as _ahrefs_status
             _ahrefs_status(ahrefs_key)
+            _ahrefs_ui.render_snapshot_export("".join(ch for ch in CLIENT.lower().split(" ")[0] if ch.isalnum()) or "client")
 
         # Search Console — API is automatic, CSV upload only as a fallback
         st.markdown("**📊 Search Console data**")
@@ -740,6 +748,18 @@ elif use_gsc_api:
 else:
     gsc_df = load_gsc_csv(gsc_csv) if gsc_csv else pd.DataFrame()
 
+# Search terms per linked page (Search Console, free): keywords per landing page and the main keyword per page.
+from modules import keyword_model as _kw
+from modules.gsc_client import get_gsc_page_queries
+page_queries = {}
+if use_gsc_api and not demo_mode:
+    for _l in LANGUAGES:
+        _lu = tuple(sorted(u for u in raw_links.get(_l, pd.DataFrame()).get("Link to", pd.Series(dtype=str)).dropna().astype(str).unique()
+                           if u.strip()))
+        if _lu and config.get("gsc_properties", {}).get(_l):
+            page_queries[_l] = get_gsc_page_queries(_creds_file, config["gsc_properties"][_l], _lu)
+page_strength = {}      # {url: {'ur', 'refdomains', 'dr'}} of our own pages (Ahrefs), filled in the Budget advice tab
+
 # ── GA4 revenue & conversions per language ──────────────────────────────────────
 ga4_data, monthly_data, referral_data = {}, {}, {}
 if demo_mode:
@@ -947,9 +967,10 @@ _tab_names = {"eval": "📊 Campaign evaluation", "advice": "🧭 Budget advice"
               "links": "🔗 Links & health", "deep": "🔬 Page deep-dive"}
 TAB = dict(zip(_tab_keys, st.tabs([_tab_names[k] for k in _tab_keys])))
 # ── Effect on organic: linked pages vs. not linked vs. whole domain, authority ──────────
-def _domain_histories(api_key: str, domains: tuple) -> dict:
+def _domain_histories(api_key: str, domains: tuple, offline: bool = False) -> dict:
     from modules.ahrefs_client import get_domain_history
-    return {d: get_domain_history(api_key, d) for d in domains}
+    out = {d: get_domain_history(api_key, d, offline=offline) for d in domains}
+    return {d: h for d, h in out.items() if h is not None and not h.empty} if offline else out
 
 
 _search_head = None
@@ -965,8 +986,9 @@ if HAS_REVENUE:
             from modules.ahrefs_client import pending_domain_history
             from modules.ahrefs_ui import gated as _gated
             _dom_list = tuple(d for d in _doms.values() if d)
-            _hh = _gated("ev_load", "Domain authority and traffic history (Ahrefs)", pending_domain_history(_dom_list),
-                         lambda: _domain_histories(ahrefs_key, _dom_list)) or {}
+            _hh = _ahrefs_ui.load("ev_load", "Domain authority and traffic history (Ahrefs)", pending_domain_history(_dom_list),
+                                  lambda: _domain_histories(ahrefs_key, _dom_list),
+                                  lambda: _domain_histories(ahrefs_key, _dom_list, offline=True)) or {}
         _hist = {l: _hh.get(_doms[l]) for l in LANGUAGES}
         _gscm = {l: get_gsc_monthly(_creds_file, config.get("gsc_properties", {}).get(l, "")) for l in LANGUAGES} if use_gsc_api else {}
 
@@ -1102,6 +1124,35 @@ with TAB["advice"]:
         _vpv.update(_ba.value_per_visit(ga4_data.get(_l), config.get("domains", {}).get(_l, "").lower().removeprefix("www.")))
     _alloc = _ba.allocation(_pages_df, _targets_df, _vpv or None, focus=config.get("focus_pages"), n=12,
                             curve=_curve, link_price=_link_price)
+    def _links_needed_block():
+        """Competition comparison per keyword. Ahrefs is only called after a click in the analyst view; otherwise the
+        latest stored results (or the snapshot of the hosted app) are shown."""
+        from modules import link_gap_ui as _lgu
+        from modules import ahrefs_client as _ac
+        if demo_mode or not ahrefs_key or _pages_df.empty:
+            return
+        _mk = {}
+        for _l in LANGUAGES:
+            _mk.update(_kw.main_keywords(page_queries.get(_l)))
+        _mk = {k: v for k, v in _mk.items() if not k.endswith("/")}      # homepages rank on the brand name: no comparison
+        _cand = _lgu.candidates(_pages_df, _mk, config.get("countries"), LANGUAGES[0])
+        _all = sorted({str(u).strip() for l in LANGUAGES for u in raw_links.get(l, pd.DataFrame()).get("Link to", pd.Series(dtype=str)).dropna()
+                       if str(u).strip()})
+        if _cand.empty and not _all:
+            return
+        _pairs = [(str(k).strip().lower(), c) for k, c in zip(_cand.get("Keyword", []), _cand.get("Country", []))]
+        _res = _ahrefs_ui.load(
+            "lg_load", "Competition per keyword: links needed, and URL Rating of the linked pages",
+            _ac.pending_serps(_pairs) + _ac.pending_page_strength(_all),
+            lambda: {"strength": _ac.get_page_strength(ahrefs_key, _all), "serps": _ac.get_serps(ahrefs_key, _pairs)},
+            lambda: {"strength": _ac.get_page_strength(ahrefs_key, _all, offline=True),
+                     "serps": _ac.get_serps(ahrefs_key, _pairs, offline=True)},
+            units_each=_ac.SERP_UNITS) or {}
+        page_strength.update(_res.get("strength") or {})
+        _age = _ac.stored_age_days([_ac._serp_call(k, c) for k, c in _pairs])
+        _asof = (pd.Timestamp.today() - pd.Timedelta(days=_age)).strftime("%d-%m-%Y") if _age is not None else ""
+        _lgu.render(_cand, _res.get("serps"), _res.get("strength"), _link_price, "€", multi_market=len(LANGUAGES) > 1, as_of=_asof)
+
     budget_headline = render_budget_advice(
         client=CLIENT, period_label=f"{selected_year} · {quarter_label}",
         overall_key=((roi_total or {}).get("advice", {}).get("key", "unknown") if HAS_REVENUE
@@ -1111,7 +1162,7 @@ with TAB["advice"]:
         pages=_pages_df, targets=_targets_df, pipeline=_pipe_val, pipeline_total=_pipe_total,
         has_links=bool(any(not raw_links.get(l, pd.DataFrame()).empty for l in LANGUAGES)),
         has_revenue=HAS_REVENUE, currency="€", allocation=_alloc,
-        focus_set=bool(config.get("focus_pages")), curve=_curve, link_price=_link_price)
+        focus_set=bool(config.get("focus_pages")), curve=_curve, link_price=_link_price, after_pages=_links_needed_block)
 
 _eval_head = None
 # ── Campaign evaluation (first tab for clients without revenue): domain + focus pages + what to build on ──────
@@ -1365,6 +1416,9 @@ for i, lang in enumerate(LANGUAGES):
 | **# Links** | Number of backlinks pointing to this landing page |
 | **Total Cost (€)** | Sum of all costs for links to this page |
 | **Avg DA** | Average Domain Authority of linking domains (0–100, higher = better) |
+| **URL Rating** | Ahrefs URL Rating of the landing page itself (0–100): how strong the links to this exact page are. Avg DA is about the sites that link; URL Rating is about the page that receives the links |
+| **Websites linking to page** | Referring domains to this exact page according to Ahrefs (all links, not only ours) |
+| **Top keyword / Ranking keywords / In top 10 / Opportunities** | Search terms the page ranks for (source: Search Console, last 90 days). Opportunities are terms on positions 4–20 that were seen at least 100 times. The full list per page is below the table |
 | **Dofollow** | Number of links passing link authority (valuable for SEO) |
 | **Live (200)** | Number of links returning HTTP 200 — confirmed live and reachable |
 | **Ahrefs Avg. Pos.** | Average organic position across all keywords this page ranks for, right now (source: Ahrefs) |
@@ -1408,8 +1462,33 @@ for i, lang in enumerate(LANGUAGES):
                     lambda u: ahrefs_data.get(u, {}).get("keywords")
                 )
 
+        # URL Rating and referring domains of the landing page itself (Ahrefs, stored results)
+        if page_strength and not lp_table.empty:
+            _ps = {_ba.norm_key(u): v for u, v in page_strength.items()}
+            _at = lp_table.columns.get_loc("Avg DA") + 1
+            lp_table.insert(_at, "URL Rating", lp_table["Landing Page"].map(lambda u: _ps.get(_ba.norm_key(u), {}).get("ur")))
+            lp_table.insert(_at + 1, "Ref. domains (page)",
+                            lp_table["Landing Page"].map(lambda u: _ps.get(_ba.norm_key(u), {}).get("refdomains")))
+        # Search terms per landing page (Search Console)
+        _pq = page_queries.get(lang)
+        _ks = _kw.summary(_pq)
+        if not _ks.empty and not lp_table.empty:
+            _ksd = _ks.set_index("_k").to_dict("index")
+            for _c in ("Top keyword", "Keywords", "Top 10 keywords", "Opportunity keywords"):
+                lp_table[_c] = lp_table["Landing Page"].map(lambda u, c=_c: _ksd.get(_ba.norm_key(u), {}).get(c))
+
         col_cfg = {
             "Landing Page": st.column_config.LinkColumn("Landing Page", max_chars=55),
+            "URL Rating": st.column_config.NumberColumn("URL Rating", format="%.0f",
+                help="Ahrefs URL Rating of the landing page itself (0-100): the strength of the links pointing to this exact page."),
+            "Ref. domains (page)": st.column_config.NumberColumn("Websites linking to page", format="%,.0f",
+                help="Referring domains to this exact page according to Ahrefs: all links, not only the ones we placed."),
+            "Top keyword": st.column_config.TextColumn("Top keyword", help="The search term this page is seen for most (Search Console, 90 days)."),
+            "Keywords": st.column_config.NumberColumn("Ranking keywords", format="%d",
+                help="Search terms this page was shown for at least 10 times in 90 days (Search Console)."),
+            "Top 10 keywords": st.column_config.NumberColumn("In top 10", format="%d"),
+            "Opportunity keywords": st.column_config.NumberColumn("Opportunities (pos. 4-20)", format="%d",
+                help="Search terms on positions 4 to 20 that were seen at least 100 times in 90 days. See the list below the table."),
             "# Links":       st.column_config.NumberColumn("# Links", format="%d"),
             "Total Cost (€)": st.column_config.NumberColumn("Cost", format="€%,.0f"),
             "Avg DA":        st.column_config.ProgressColumn("Avg DA", min_value=0, max_value=100, format="%.0f"),
@@ -1435,6 +1514,31 @@ for i, lang in enumerate(LANGUAGES):
                 lambda v: "" if pd.isna(v) else f"{float(v):.1f}x")
 
         st.dataframe(lp_table, width="stretch", hide_index=True, column_config=col_cfg)
+
+        # Keywords per landing page: which terms rank, and where the opportunities are
+        if not _ks.empty and not lp_table.empty:
+            st.markdown('<div class="section-title">Keywords per landing page</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-hint">Which search terms a page ranks for in Google (Search Console, last 90 days). '
+                        'Terms on positions 4 to 20 that are seen often are the opportunities: the page is already shown, a '
+                        'higher position brings the clicks.</div>', unsafe_allow_html=True)
+            _have = [u for u in lp_table["Landing Page"].dropna() if _ba.norm_key(u) in _ksd]
+            _kc1, _kc2 = st.columns([3, 1])
+            _klab = {f"{u}  ({_ksd[_ba.norm_key(u)]['Keywords']} keywords)": u for u in _have}
+            _kp = _klab[_kc1.selectbox("Landing page", list(_klab), key=f"kw_page_{lang}")]
+            _only = _kc2.toggle("Opportunities only", value=False, key=f"kw_only_{lang}",
+                                help="Only search terms on positions 4 to 20 that were seen at least 100 times.")
+            _kt = _kw.page_keywords(_pq, _kp)
+            _nopp = int(_kt["Is opportunity"].sum())
+            if _only:
+                _kt = _kt[_kt["Is opportunity"]]
+            st.caption(f"{_nopp} opportunities for this page: search terms on positions 4 to 20 that were seen at least "
+                       f"{_kw.OPP_MIN_IMPRESSIONS} times in 90 days.")
+            st.dataframe(_kt.drop(columns=["Is opportunity"]), width="stretch", hide_index=True, column_config={
+                "Position": st.column_config.NumberColumn("Avg. position", format="%.1f"),
+                "Impressions": st.column_config.NumberColumn("Seen in Google (90d)", format="%,.0f"),
+                "Clicks": st.column_config.NumberColumn("Clicks (90d)", format="%,.0f"),
+                "CTR": st.column_config.NumberColumn("Click rate", format="%.1f%%"),
+                "Opportunity": st.column_config.TextColumn("Where it stands")})
 
         with st.expander(f"📋 All live links — {lang} ({len(df)})"):
             show_cols = ["LL Date", "Live Link", "Domain", "DA", "Link Type", "Status code",

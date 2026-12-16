@@ -7,14 +7,31 @@ from modules import ahrefs_guard as guard
 _CLIENT_VIEW = False
 
 
+class _View:
+    """Client view flag per browser session (a module global would leak between sessions on a shared server).
+    bool(_CLIENT_VIEW) keeps working for the code below."""
+    def __bool__(self):
+        try:
+            return bool(st.session_state.get("_ahrefs_client_view", _FALLBACK["v"]))
+        except Exception:
+            return _FALLBACK["v"]
+
+
+_FALLBACK = {"v": False}
+_CLIENT_VIEW = _View()
+
+
 def set_client_view(flag: bool) -> None:
     """Client view: no credit counters, no load buttons. Stored results are still shown."""
-    global _CLIENT_VIEW
-    _CLIENT_VIEW = bool(flag)
+    _FALLBACK["v"] = bool(flag)
+    try:
+        st.session_state["_ahrefs_client_view"] = bool(flag)
+    except Exception:
+        pass
 
 
 def client_view() -> bool:
-    return _CLIENT_VIEW
+    return bool(_CLIENT_VIEW)
 
 
 def render_status(api_key: str = "") -> None:
@@ -51,7 +68,7 @@ def render_status(api_key: str = "") -> None:
 UNITS_PER_REQUEST = 50     # measured: page/domain summaries cost 50 units each
 
 
-def gated(key: str, what: str, pending: int, fetch):
+def gated(key: str, what: str, pending: int, fetch, units_each: int = 0):
     """Run fetch() without asking when everything is already stored (pending == 0). Otherwise show what it will cost
     and wait for a click. Returns the result, or None when nothing was fetched (yet)."""
     if pending == 0:
@@ -70,7 +87,7 @@ def gated(key: str, what: str, pending: int, fetch):
         st.info(f"{what}: not loaded. Ahrefs was refreshed on {guard._d(s['refresh_last'])}; to protect credits the next "
                 f"refresh is possible from {guard._d(s['refresh_next'])} (once every {guard.min_days_between()} days).")
         return None
-    need = pending * UNITS_PER_REQUEST
+    need = pending * (units_each or UNITS_PER_REQUEST)
     if need > s["units_remaining"]:
         st.warning(f"{what} needs about {need:,} credits, but this client has {s['units_remaining']:,} left this month "
                    f"(budget {s['units_budget']:,}).")
@@ -89,3 +106,34 @@ def gated(key: str, what: str, pending: int, fetch):
         except RuntimeError as e:
             st.warning(str(e))
     return None
+
+
+def load(key: str, what: str, pending: int, fetch_live, fetch_stored, units_each: int = 0):
+    """Like gated(), but falls back to the latest stored result (any age, or the snapshot) instead of showing nothing.
+    fetch_live() may call Ahrefs; fetch_stored() never does."""
+    res = gated(key, what, pending, fetch_live, units_each) if pending else None
+    if pending == 0:
+        try:
+            res = fetch_live()
+        except RuntimeError as e:
+            st.warning(str(e))
+    if res is None or (hasattr(res, "__len__") and len(res) == 0):
+        try:
+            res = fetch_stored()
+        except RuntimeError:
+            res = None
+    return res
+
+
+def render_snapshot_export(name: str) -> None:
+    """Analyst view only: the stored Ahrefs results of this client as one line for the hosted app's secrets."""
+    if _CLIENT_VIEW:
+        return
+    line = guard.export_snapshot()
+    if not line:
+        return
+    with st.expander("Publish Ahrefs data to the online dashboard"):
+        st.caption("The online dashboard never calls Ahrefs. It shows the results stored here. Copy the block below to the "
+                   "very bottom of the app's secrets on Streamlit Cloud. If there already is an `[ahrefs_snapshots]` block, "
+                   f"keep that heading once and replace only the `{name} = ...` line. Size: {len(line) / 1024:.0f} KB.")
+        st.code(f'[ahrefs_snapshots]\n{name} = "{line}"', language="toml")

@@ -327,3 +327,37 @@ def get_gsc_page_queries_monthly(creds_file: str, site_url: str, urls: tuple, mo
         return pd.DataFrame(out)
     except Exception:
         return pd.DataFrame()
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def get_gsc_page_queries(creds_file: str, site_url: str, urls: tuple, days: int = 90) -> pd.DataFrame:
+    """Search terms per page for the given pages over the last `days` days (one Search Console request, free).
+    Columns: Page, Query, Clicks, Impressions, Position. Empty DataFrame without access or pages."""
+    if not site_url or not urls:
+        return pd.DataFrame()
+    try:
+        import re
+        from urllib.parse import urlparse
+        from googleapiclient.discovery import build
+
+        creds = get_credentials(creds_file, GSC_SCOPES)
+        service = build("searchconsole", "v1", credentials=creds, cache_discovery=False)
+        paths = sorted({(urlparse(str(u).strip()).path or "/").rstrip("/") or "/" for u in urls})
+        pattern = r"^https?://[^/]+(" + "|".join(re.escape(p if p != "/" else "") for p in paths) + r")/?$"
+        host = urlparse(site_url).netloc.lower() if "://" in site_url else site_url.replace("sc-domain:", "")
+        bare = host.removeprefix("www.")
+        end = datetime.now().date()
+        body = {"startDate": (end - timedelta(days=days)).isoformat(), "endDate": end.isoformat(),
+                "dimensions": ["page", "query"], "rowLimit": 25000, "dimensionFilterGroups": [{"filters": [
+                    {"dimension": "page", "operator": "includingRegex", "expression": pattern}]}]}
+        for cand in dict.fromkeys([site_url, f"sc-domain:{bare}", f"https://{bare}/", f"https://www.{bare}/"]):
+            try:
+                resp = service.searchanalytics().query(siteUrl=cand, body=body).execute()
+            except Exception:
+                continue
+            return pd.DataFrame([{"Page": r["keys"][0], "Query": r["keys"][1], "Clicks": r.get("clicks", 0),
+                                  "Impressions": r.get("impressions", 0), "Position": r.get("position", 0)}
+                                 for r in resp.get("rows", [])])
+        return pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()

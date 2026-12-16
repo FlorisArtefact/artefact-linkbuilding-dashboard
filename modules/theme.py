@@ -1,6 +1,7 @@
-"""Optional second look: the Artefact 2027 brand (navy + orange signal, Spectral + Geist).
+"""The dashboard look: the Artefact 2027 brand (navy + orange signal, Spectral + Geist).
 
-Switched on per browser session with ?theme=2027 in the URL; the default look is untouched. It works by recolouring at
+This is the default. The earlier look stays available per browser session with ?theme=classic in the URL
+(?theme=2027 switches back). It works by recolouring at
 render time: every HTML block (st.markdown) and every Plotly figure passes through `recolor`, which maps the classic
 palette to the 2027 palette. No module constants are changed, so two sessions with different looks never interfere.
 """
@@ -30,7 +31,7 @@ _RX = re.compile("|".join(re.escape(k) for k in sorted(MAP, key=len, reverse=Tru
 
 def active() -> bool:
     try:
-        return st.session_state.get("_theme") == "2027"
+        return st.session_state.get("_theme") != "classic"
     except Exception:
         return False
 
@@ -91,7 +92,7 @@ CSS = """
 
 
 def install() -> None:
-    """Wrap st.markdown / st.plotly_chart once. The wrappers only act for sessions where the 2027 look is switched on."""
+    """Wrap st.markdown / st.plotly_chart once. The wrappers act for every session except those on ?theme=classic."""
     if getattr(st, "_lb_theme_installed", False):
         return
     from streamlit.delta_generator import DeltaGenerator
@@ -99,7 +100,7 @@ def install() -> None:
 
     def _is_on():
         try:
-            return st.session_state.get("_theme") == "2027"
+            return st.session_state.get("_theme") != "classic"
         except Exception:
             return False
 
