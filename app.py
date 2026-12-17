@@ -357,7 +357,7 @@ button[role="tab"][aria-selected="true"] {{ color: {PINK}; }}
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 def fmt_eur(val: float) -> str:
-    return f"€{val:,.0f}"
+    return money(val, "€")
 
 def chart_layout(title: str, height: int = 300) -> dict:
     """Base layout — does NOT include yaxis/xaxis so callers can set them freely."""
@@ -366,7 +366,19 @@ def chart_layout(title: str, height: int = 300) -> dict:
         paper_bgcolor=WHITE, plot_bgcolor=WHITE,
         font=dict(family="Roboto", color=NAVY, size=11),
         height=height, margin=dict(t=45, b=30, l=40, r=20),
+        **({"separators": plotly_separators()} if is_nl() else {}),
     )
+
+def _col_labels(df, cfg: dict) -> dict:
+    """Dutch only: columns without their own label in cfg get a translated header. The column names stay English."""
+    if not is_nl():
+        return cfg
+    out = dict(cfg)
+    for c in df.columns:
+        if isinstance(c, str) and c not in out:
+            out[c] = st.column_config.Column(t(c))
+    return out
+
 
 AXIS_DEFAULT = dict(gridcolor="#E8ECF2", showgrid=True, zeroline=False)
 AXIS_NO_GRID = dict(showgrid=False, zeroline=False)
@@ -413,6 +425,9 @@ LANGUAGES = config.get("languages", ["NL", "EN", "DE"])
 CLIENT    = config.get("client_name", "Client")
 from modules import ahrefs_guard as _ahrefs_guard
 _ahrefs_guard.set_client(CLIENT)
+from modules import i18n as _i18n
+_i18n.set_language(config.get("ui_language", "en"))   # interface language per client: "en" (default) or "nl"
+from modules.i18n import t, num, pct, money, month, is_nl, tr_values, plotly_separators
 
 # View mode: "client" hides everything internal (credits, load buttons, set-up, assumptions). It is set per deployment
 # (env var / secret / config), never by a URL parameter, so a client cannot switch to the analyst view.
@@ -452,9 +467,8 @@ _boot.markdown("""
 .boot-sub {color:#5B6B86; font-size:.95rem; margin-top:.5rem; max-width:460px; line-height:1.5;}
 </style>
 <div class="boot-wrap"><div class="boot-dots"><span></span><span></span><span></span><span></span></div>
-<div class="boot-title section-title-plain">Loading your dashboard</div>
-<div class="boot-sub">Fetching the latest data from the link database, Search Console and Analytics.
-The first load can take a couple of minutes. After that it is fast.</div></div>
+<div class="boot-title section-title-plain">""" + t("Loading your dashboard") + """</div>
+<div class="boot-sub">""" + t("Fetching the latest data from the link database, Search Console and Analytics.\nThe first load can take a couple of minutes. After that it is fast.") + """</div></div>
 """, unsafe_allow_html=True)
 
 # Resolve credentials path relative to project root — needed by Sheets, GSC API and GA4
@@ -473,24 +487,34 @@ with st.sidebar:
         st.markdown(f"<div style='font-size:1.25rem;font-weight:700;color:{NAVY};line-height:1.1'>Artefact</div>", unsafe_allow_html=True)
     st.markdown(f"<div style='font-size:0.75rem;color:{MID};margin-bottom:.6rem;'>Linkbuilding dashboard</div>", unsafe_allow_html=True)
     if st.session_state.get("_client") and len(_clients_secret()) > 1:
-        if st.button("↩ Other campaign / sign out", width="stretch"):
+        if st.button(t("↩ Other campaign / sign out"), width="stretch"):
             for _k in ("_authenticated", "_client"):
                 st.session_state.pop(_k, None)
             st.rerun()
     if CLIENT_MODE:
         _sb_filters, _sb_setup = st.container(), st.container()   # set-up stays empty for clients
     else:
-        _sb_filters, _sb_setup = st.tabs(["🔍 Filters", "⚙️ Set-up"])
+        _sb_filters, _sb_setup = st.tabs([t("🔍 Filters"), t("⚙️ Set-up")])
     # Filters first (what a client touches); everything technical lives under Set-up (analyst).
     _sb_filters.__enter__()
     # — Filters
     current_year = datetime.now().year
     year_opts = list(range(current_year - 1, current_year + 1))   # no future year: it would only show empty pages
-    selected_year = st.selectbox("Year", year_opts, index=year_opts.index(current_year))
-    selected_quarter = st.selectbox("Quarter", ["All", "Q1", "Q2", "Q3", "Q4"])
+    selected_year = st.selectbox(t("Year"), year_opts, index=year_opts.index(current_year))
+    # The option values stay English (the code compares them); only what is shown is translated.
+    selected_quarter = st.selectbox(t("Quarter"), ["All", "Q1", "Q2", "Q3", "Q4"],
+                                    format_func=lambda v: t("All") if v == "All" else v)
     _months = ["All", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    selected_month = st.selectbox("Month", _months, help="Only links placed in this month (and the spend on them). Combine with Year.")
-    campaign_filter = st.text_input("Campaign", placeholder="e.g. Paid linkbuilding")
+
+    def _month_name(m: str) -> str:
+        """The month option as shown: unchanged in English, the Dutch abbreviation in Dutch."""
+        if m == "All":
+            return t("All")
+        return month(pd.Timestamp(2000, _months.index(m), 1), "%b") if is_nl() else m
+
+    selected_month = st.selectbox(t("Month"), _months, format_func=_month_name,
+                                  help=t("Only links placed in this month (and the spend on them). Combine with Year."))
+    campaign_filter = st.text_input(t("Campaign"), placeholder=t("e.g. Paid linkbuilding"))
 
 
     # — ROI assumptions (generic ROI & budget-advice module)
@@ -516,117 +540,117 @@ with st.sidebar:
         ga4_csvs = {}
     else:
         # — Data source
-        st.markdown("**📂 Data source**")
+        st.markdown(t("**📂 Data source**"))
         demo_mode = st.toggle(
-            "🧪 Demo data", value=bool(config.get("demo_mode", False)),
-            help="Shows the dashboard with SYNTHETIC data — no credentials needed. Never show demo numbers as real results.",
+            t("🧪 Demo data"), value=bool(config.get("demo_mode", False)),
+            help=t("Shows the dashboard with SYNTHETIC data — no credentials needed. Never show demo numbers as real results."),
         )
         use_sheets = sheets_available(config) and not demo_mode
 
         if demo_mode:
-            st.warning("DEMO MODE — all data is synthetic")
+            st.warning(t("DEMO MODE — all data is synthetic"))
             excel_source = None
         elif use_sheets:
             sid = config["google_sheets"]["spreadsheet_id"]
-            st.success("🟢 Google Sheets (live)")
-            st.caption("Auto-refreshes every 5 minutes")
-            with st.expander("Sheet details"):
-                st.markdown(f"[Open Google Sheet](https://docs.google.com/spreadsheets/d/{sid})")
+            st.success(t("🟢 Google Sheets (live)"))
+            st.caption(t("Auto-refreshes every 5 minutes"))
+            with st.expander(t("Sheet details")):
+                st.markdown(t("[Open Google Sheet]({url})", url=f"https://docs.google.com/spreadsheets/d/{sid}"))
                 st.caption(f"ID: `{sid}`")
-            if st.button("🔄 Refresh now", key="refresh_sheets"):
+            if st.button(t("🔄 Refresh now"), key="refresh_sheets"):
                 st.cache_data.clear()
                 st.rerun()
             excel_source = None   # not used when Sheets is active
         else:
-            uploaded_excel = st.file_uploader("Upload Excel database", type=["xlsx"], label_visibility="collapsed")
+            uploaded_excel = st.file_uploader(t("Upload Excel database"), type=["xlsx"], label_visibility="collapsed")
             default_path = config.get("excel_path", "")
             if uploaded_excel:
                 excel_source = uploaded_excel
-                st.success("Excel loaded ✓")
+                st.success(t("Excel loaded ✓"))
             elif default_path and os.path.exists(default_path):
                 excel_source = default_path
-                st.caption(f"Using: {os.path.basename(default_path)}")
+                st.caption(t("Using: {file}", file=os.path.basename(default_path)))
             else:
                 excel_source = None
 
 
         # — APIs
-        st.markdown("**🔌 API connections**")
+        st.markdown(t("**🔌 API connections**"))
         ahrefs_key = os.getenv("AHREFS_API_KEY", "")
         if not ahrefs_key:
-            ahrefs_key = st.text_input("Ahrefs API key", type="password", placeholder="Bearer token")
+            ahrefs_key = st.text_input(t("Ahrefs API key"), type="password", placeholder="Bearer token")
             if ahrefs_key:
                 os.environ["AHREFS_API_KEY"] = ahrefs_key
 
         ahrefs_ok = bool(ahrefs_key)
-        st.markdown(f"{'🟢' if ahrefs_ok else '🔴'} Ahrefs API {'(connected)' if ahrefs_ok else '(no key)'}")
+        st.markdown(f"{'🟢' if ahrefs_ok else '🔴'} Ahrefs API {t('(connected)') if ahrefs_ok else t('(no key)')}")
         if ahrefs_ok and not demo_mode:
             from modules.ahrefs_ui import render_status as _ahrefs_status
             _ahrefs_status(ahrefs_key)
             _ahrefs_ui.render_snapshot_export("".join(ch for ch in CLIENT.lower().split(" ")[0] if ch.isalnum()) or "client")
 
         # Search Console — API is automatic, CSV upload only as a fallback
-        st.markdown("**📊 Search Console data**")
+        st.markdown(t("**📊 Search Console data**"))
         use_gsc_api = gsc_api_available(config, _creds_file)
         if use_gsc_api:
-            st.success("🟢 Search Console API (configured)")
-            st.caption("Auto-refreshes every 6 hours — no manual work needed. "
-                       "Shows no data until the service account is granted access in Search Console.")
-            with st.expander("📎 No API access yet? Upload exports (CSV/ZIP)"):
-                st.caption("Per market: Performance → Pages → Export (CSV or ZIP, last 3 months). "
-                           "Used only while the API returns no data. Upload all markets together.")
-                gsc_csv = st.file_uploader("GSC exports", type=["csv", "zip"], accept_multiple_files=True,
+            st.success(t("🟢 Search Console API (configured)"))
+            st.caption(t("Auto-refreshes every 6 hours — no manual work needed. "
+                         "Shows no data until the service account is granted access in Search Console."))
+            with st.expander(t("📎 No API access yet? Upload exports (CSV/ZIP)")):
+                st.caption(t("Per market: Performance → Pages → Export (CSV or ZIP, last 3 months). "
+                             "Used only while the API returns no data. Upload all markets together."))
+                gsc_csv = st.file_uploader(t("GSC exports"), type=["csv", "zip"], accept_multiple_files=True,
                                            key="gsc_csv_multi", label_visibility="collapsed")
         else:
             gsc_csv = st.file_uploader(
-                "Upload GSC export (Pages CSV)",
+                t("Upload GSC export (Pages CSV)"),
                 type=["csv"],
-                help="In GSC: Performance → Pages → Export as CSV",
+                help=t("In GSC: Performance → Pages → Export as CSV"),
                 label_visibility="collapsed",
             )
-            st.caption("🔴 Manual upload (configure the API to automate this)")
-            with st.expander("How to connect the API instead?"):
-                st.info(
+            st.caption(t("🔴 Manual upload (configure the API to automate this)"))
+            with st.expander(t("How to connect the API instead?")):
+                st.info(t(
                     "1. Enable **Search Console API** in Google Cloud (same project as Sheets)\n"
                     "2. In Search Console: Settings → Users and permissions → Add user →\n"
                     "   paste the service account email → Restricted (read-only)\n"
                     "3. Add the site URL(s) under `gsc_properties` in config.json\n\n"
                     "Once set up, this upload disappears and data refreshes automatically."
-                )
+                ))
 
         # Revenue & conversions — Google Analytics 4
-        st.markdown("**💰 Revenue & conversions (GA4)**")
+        st.markdown(t("**💰 Revenue & conversions (GA4)**"))
         use_ga4 = ga4_available(config, _creds_file)
         ga4_csvs = {}
         if use_ga4:
-            st.success("🟢 Google Analytics 4 (live)")
-            st.caption("Revenue, conversions & ROI per landing page")
+            st.success(t("🟢 Google Analytics 4 (live)"))
+            st.caption(t("Revenue, conversions & ROI per landing page"))
         else:
-            st.caption("🔴 GA4 not connected")
-            with st.expander("How to connect GA4?"):
-                st.info(
+            st.caption(t("🔴 GA4 not connected"))
+            with st.expander(t("How to connect GA4?")):
+                st.info(t(
                     "1. Enable **Google Analytics Data API** in Google Cloud (same project as Sheets)\n"
                     "2. In GA4: Admin → Property Access Management → Add users →\n"
                     "   paste the service account email → role: Viewer\n"
                     "3. Add the GA4 Property ID under `ga4.property_id` in config.json"
-                )
-            with st.expander("📎 Or upload a GA4 export (CSV)"):
-                st.caption("Per market: last 90 days, dimensions *Landing page + query string* and "
-                           "*Session default channel group*, metrics *Sessions*, *Key events*, *Total revenue*.")
+                ))
+            with st.expander(t("📎 Or upload a GA4 export (CSV)")):
+                st.caption(t("Per market: last 90 days, dimensions *Landing page + query string* and "
+                             "*Session default channel group*, metrics *Sessions*, *Key events*, *Total revenue*."))
                 for _l in LANGUAGES:
-                    ga4_csvs[_l] = st.file_uploader(f"GA4 export {_l}", type=["csv"], key=f"ga4csv_{_l}")
+                    ga4_csvs[_l] = st.file_uploader(t("GA4 export {lang}", lang=_l), type=["csv"], key=f"ga4csv_{_l}")
 
 
         # — Share
-        st.markdown("**🔗 Share this dashboard**")
+        st.markdown(t("**🔗 Share this dashboard**"))
         import socket
         try:
             local_ip = socket.gethostbyname(socket.gethostname())
         except Exception:
             local_ip = "10.52.130.204"
 
-        with st.expander("📡 How to share with colleagues"):
-            st.markdown(f"""
+        with st.expander(t("📡 How to share with colleagues")):
+            st.markdown(t("""
     **Same network (office / VPN)**
     Your colleague opens this URL in their browser:
     ```
@@ -650,10 +674,10 @@ with st.sidebar:
     2. Go to [share.streamlit.io](https://share.streamlit.io)
     3. Connect your repo → deploy
     4. Add your Ahrefs API key under *App settings → Secrets*
-    """)
+    """, local_ip=local_ip))
 
         st.divider()
-        st.caption(f"Client: **{CLIENT}**  \nGenerated: {datetime.now().strftime('%d-%m-%Y %H:%M')}")
+        st.caption(t("Client: **{client}**  \nGenerated: {when}", client=CLIENT, when=datetime.now().strftime('%d-%m-%Y %H:%M')))
     _sb_setup.__exit__(None, None, None)
 
 
@@ -663,12 +687,12 @@ if not demo_mode and not use_sheets and excel_source is None:
     <div class="dash-header">
         <div>
             <h1>🔗 Linkbuilding Dashboard</h1>
-            <div class="sub">Artefact — Professional Link Building Intelligence</div>
+            <div class="sub">{t("Artefact — Professional Link Building Intelligence")}</div>
         </div>
         <div class="artefact-pill">Artefact</div>
     </div>
     """, unsafe_allow_html=True)
-    st.info("👈 Upload your Excel database in the sidebar to get started.")
+    st.info(t("👈 Upload your Excel database in the sidebar to get started."))
     st.stop()
 
 
@@ -679,12 +703,13 @@ ALL_LANGUAGES = list(LANGUAGES)
 if len(ALL_LANGUAGES) > 1:
     with market_box:
         _opts = {"All markets": None, **{f"{FLAGS.get(l, '')} {l}".strip(): l for l in ALL_LANGUAGES}}
-        _pick = st.radio("Market", list(_opts), horizontal=True, key="market_filter", label_visibility="collapsed",
-                         help="Pick one country to see only its links, spend, revenue and effect.")
+        _pick = st.radio(t("Market"), list(_opts), horizontal=True, key="market_filter", label_visibility="collapsed",
+                         format_func=lambda v: t(v) if v == "All markets" else v,
+                         help=t("Pick one country to see only its links, spend, revenue and effect."))
         _sel_lang = _opts.get(_pick)
     if _sel_lang:
         LANGUAGES = [_sel_lang]
-market_label = LANGUAGES[0] if len(LANGUAGES) == 1 and len(ALL_LANGUAGES) > 1 else "All markets"
+market_label = LANGUAGES[0] if len(LANGUAGES) == 1 and len(ALL_LANGUAGES) > 1 else t("All markets")
 
 # ── Load & filter data ─────────────────────────────────────────────────────────
 q_filter    = None if selected_quarter == "All" else selected_quarter
@@ -707,7 +732,8 @@ if _p0 > _p1:
     _p0, _p1 = _today - pd.Timedelta(days=90), _today - pd.Timedelta(days=1)
 PERIOD_START, PERIOD_END = _p0.date().isoformat(), _p1.date().isoformat()
 PERIOD_DAYS = (_p1 - _p0).days + 1
-PERIOD_TXT = f"{_p0:%-d %b} – {_p1:%-d %b %Y}" if os.name != "nt" else f"{_p0.day} {_p0:%b} – {_p1.day} {_p1:%b %Y}"
+PERIOD_TXT = (t("{start} – {end}", start=month(_p0, "%-d %b"), end=month(_p1, "%-d %b %Y")) if os.name != "nt"
+              else t("{start} – {end}", start=f"{_p0.day} {month(_p0, '%b')}", end=f"{_p1.day} {month(_p1, '%b %Y')}"))
 
 def page_label(url) -> str:
     """Readable chart label: 'Homepage' or the last two path parts ('collections/apple-watch-bandjes')."""
@@ -846,12 +872,12 @@ lang_costs  = {lang: df["Price"].sum() if "Price" in df.columns else 0 for lang,
 
 
 # ── Dashboard header ───────────────────────────────────────────────────────────
-quarter_label = selected_quarter if selected_quarter != "All" else "All quarters"
+quarter_label = selected_quarter if selected_quarter != "All" else t("All quarters")
 if selected_month != "All":
-    quarter_label = f"{selected_month}"
-data_badge    = "🧪 Demo data" if demo_mode else ("🟢 Live · Google Sheets" if use_sheets else "📁 Excel")
+    quarter_label = _month_name(selected_month)
+data_badge    = t("🧪 Demo data") if demo_mode else (t("🟢 Live · Google Sheets") if use_sheets else "📁 Excel")
 if CLIENT_MODE and not demo_mode:
-    data_badge = f"Updated {datetime.now().strftime('%d-%m-%Y')}"
+    data_badge = t("Updated {date}", date=datetime.now().strftime('%d-%m-%Y'))
 def _client_logo_html() -> str:
     """Client logo from config ("logo": path relative to the app folder), embedded so it also works in snapshots."""
     path = config.get("logo", "")
@@ -892,10 +918,10 @@ def _chip(ok: bool, label: str, unlocks: str = "") -> str:
 _ga4_ok = bool(any(not d.empty for d in ga4_data.values()))
 if not CLIENT_MODE:
     st.markdown('<div class="status-strip">'
-                + _chip(True, "Links & costs", "")
-                + _chip(bool(ahrefs_key) or demo_mode, "Ahrefs rankings", "add API key")
-                + _chip(_ga4_ok or demo_mode, "GA4 revenue", "unlocks real ROI, growth, referral visitors")
-                + _chip(bool(demo_mode or not gsc_df.empty), "Search Console", "unlocks click & position trend")
+                + _chip(True, t("Links & costs"), "")
+                + _chip(bool(ahrefs_key) or demo_mode, t("Ahrefs rankings"), t("add API key"))
+                + _chip(_ga4_ok or demo_mode, t("GA4 revenue"), t("unlocks real ROI, growth, referral visitors"))
+                + _chip(bool(demo_mode or not gsc_df.empty), "Search Console", t("unlocks click & position trend"))
                 + '</div>', unsafe_allow_html=True)
 
 
@@ -908,32 +934,32 @@ if total_links == 0 and not _pipe.empty:
     _appr = int(is_approved(_pipe["Approved?"]).sum()) if "Approved?" in _pipe.columns else 0
     _price = pd.to_numeric(_pipe["Price"], errors="coerce") if "Price" in _pipe.columns else pd.Series(dtype=float)
     _dr = pd.to_numeric(_pipe["DR"], errors="coerce") if "DR" in _pipe.columns else pd.Series(dtype=float)
-    c1.metric("Domains in pipeline", len(_pipe), help="Domains proposed for link building. Nothing is placed yet.")
-    c2.metric("Proposed budget", fmt_eur(_price.sum()) if _price.notna().any() else "—",
-              help="Sum of the prices in the proposal. Not spent yet: the investment only counts placed links.")
-    c3.metric("Avg. DR of proposed domains", f"{_dr.mean():.0f}" if _dr.notna().any() else "—",
-              help="Average Ahrefs Domain Rating of the proposed domains.")
-    c4.metric("Approved so far", _appr, help="Proposed domains marked as approved. No links are placed yet.")
-    st.caption("No links are placed yet, so these figures describe the proposal, not results.")
+    c1.metric(t("Domains in pipeline"), len(_pipe), help=t("Domains proposed for link building. Nothing is placed yet."))
+    c2.metric(t("Proposed budget"), fmt_eur(_price.sum()) if _price.notna().any() else "—",
+              help=t("Sum of the prices in the proposal. Not spent yet: the investment only counts placed links."))
+    c3.metric(t("Avg. DR of proposed domains"), f"{_dr.mean():.0f}" if _dr.notna().any() else "—",
+              help=t("Average Ahrefs Domain Rating of the proposed domains."))
+    c4.metric(t("Approved so far"), _appr, help=t("Proposed domains marked as approved. No links are placed yet."))
+    st.caption(t("No links are placed yet, so these figures describe the proposal, not results."))
 else:
     c1.metric(
-        "Live links placed", total_links,
-        help="Total number of live backlinks placed in the selected period, across all languages."
+        t("Live links placed"), total_links,
+        help=t("Total number of live backlinks placed in the selected period, across all languages.")
     )
     c2.metric(
-        "Total investment", fmt_eur(total_cost),
-        help="Sum of all costs for placed backlinks in the filtered period."
+        t("Total investment"), fmt_eur(total_cost),
+        help=t("Sum of all costs for placed backlinks in the filtered period.")
     )
     c3.metric(
-        "Avg. DA", f"{avg_da:.0f}" if pd.notna(avg_da) and avg_da > 0 else "—",
-        help="Domain Authority (DA) is a Moz score (0–100) measuring a domain's authority. "
-             "A higher DA means more authority and therefore more SEO value for the backlink. "
-             "This is the average DA of all domains linking to your pages."
+        t("Avg. DA"), f"{avg_da:.0f}" if pd.notna(avg_da) and avg_da > 0 else "—",
+        help=t("Domain Authority (DA) is a Moz score (0–100) measuring a domain's authority. "
+               "A higher DA means more authority and therefore more SEO value for the backlink. "
+               "This is the average DA of all domains linking to your pages.")
     )
     c4.metric(
-        "Dofollow %", f"{dofollow_pct:.0f}%",
-        help="Dofollow links pass 'link juice' to the target page and are directly valuable for SEO. "
-             "Nofollow links do not. A higher dofollow percentage is better for organic rankings."
+        t("Dofollow %"), f"{dofollow_pct:.0f}%",
+        help=t("Dofollow links pass 'link juice' to the target page and are directly valuable for SEO. "
+               "Nofollow links do not. A higher dofollow percentage is better for organic rankings.")
     )
 # ── GA4 business-impact KPIs (only shown once GA4 is connected) ────────────────
 # Scope is explicit: selected market(s), organic search, and the period set by the Year/Quarter/Month filters (PERIOD_*).
@@ -952,15 +978,15 @@ if use_ga4 and any(not d.empty for d in ga4_data.values()):
 
     g1, g2, g3 = st.columns(3)
     g1.metric(
-        f"Organic revenue · {_scope} · {PERIOD_TXT}", fmt_eur(_rev_all),
-        help="Organic-search revenue (GA4) of the WHOLE site for the selected market(s) in the period set by the "
-             "Year / Quarter / Month filters (never beyond yesterday).")
+        t("Organic revenue · {scope} · {period}", scope=_scope, period=PERIOD_TXT), fmt_eur(_rev_all),
+        help=t("Organic-search revenue (GA4) of the WHOLE site for the selected market(s) in the period set by the "
+               "Year / Quarter / Month filters (never beyond yesterday)."))
     g2.metric(
-        "…of which on pages with links", fmt_eur(_rev_linked),
-        help="The part of that revenue landing on pages that received at least one link (all time).")
+        t("…of which on pages with links"), fmt_eur(_rev_linked),
+        help=t("The part of that revenue landing on pages that received at least one link (all time)."))
     g3.metric(
-        "Share from pages with links", f"{_rev_linked / _rev_all:.0%}" if _rev_all else "—",
-        help="Pages with links as a share of all organic revenue. See the 'Effect on organic' tab for how this develops.")
+        t("Share from pages with links"), pct(_rev_linked / _rev_all) if _rev_all else "—",
+        help=t("Pages with links as a share of all organic revenue. See the 'Effect on organic' tab for how this develops."))
 
 
 # ── Business value & budget advice (generic ROI module) ────────────────────────
@@ -977,7 +1003,7 @@ _est_possible = bool(ahrefs_key and not demo_mode and gsc_df.empty and not any(n
 # Opt-in: the estimate needs one Ahrefs request per landing page (slow the first time), so the page loads fast without it.
 if _est_possible and st.session_state.get("ahrefs_est"):
     try:
-        with st.spinner("Estimating organic traffic via Ahrefs..."):
+        with st.spinner(t("Estimating organic traffic via Ahrefs...")):
             for _lang in LANGUAGES:
                 _df = live_data.get(_lang, pd.DataFrame())
                 if not _df.empty and "Link to" in _df.columns:
@@ -993,9 +1019,9 @@ if _est_possible and st.session_state.get("ahrefs_est"):
 HAS_REVENUE = bool(demo_mode or _ga4_ok)   # without GA4 (Search Console-only clients) the revenue tabs give way to Search Console
 _tab_keys = (([] if HAS_REVENUE else ["eval"]) + ["advice"] + (["effect", "roi"] if HAS_REVENUE else ["search"]) + ["results"]
              + (["reach"] if HAS_REVENUE else []) + ["links"] + ([] if CLIENT_MODE else ["deep"]))
-_tab_names = {"eval": "📊 Campaign evaluation", "advice": "🧭 Budget advice", "effect": "🏆 Effect on organic", "roi": "💶 Revenue vs. budget",
-              "search": "🔎 Search performance", "results": "📈 Results", "reach": "🌍 Reach (referral & mentions)",
-              "links": "🔗 Links & health", "deep": "🔬 Page deep-dive"}
+_tab_names = {"eval": t("📊 Campaign evaluation"), "advice": t("🧭 Budget advice"), "effect": t("🏆 Effect on organic"),
+              "roi": t("💶 Revenue vs. budget"), "search": t("🔎 Search performance"), "results": t("📈 Results"),
+              "reach": t("🌍 Reach (referral & mentions)"), "links": t("🔗 Links & health"), "deep": t("🔬 Page deep-dive")}
 TAB = dict(zip(_tab_keys, st.tabs([_tab_names[k] for k in _tab_keys])))
 # ── Effect on organic: linked pages vs. not linked vs. whole domain, authority ──────────
 def _domain_histories(api_key: str, domains: tuple, offline: bool = False) -> dict:
@@ -1017,7 +1043,7 @@ if HAS_REVENUE:
             from modules.ahrefs_client import pending_domain_history
             from modules.ahrefs_ui import gated as _gated
             _dom_list = tuple(d for d in _doms.values() if d)
-            _hh = _ahrefs_ui.load("ev_load", "Domain authority and traffic history (Ahrefs)", pending_domain_history(_dom_list),
+            _hh = _ahrefs_ui.load("ev_load", t("Domain authority and traffic history (Ahrefs)"), pending_domain_history(_dom_list),
                                   lambda: _domain_histories(ahrefs_key, _dom_list),
                                   lambda: _domain_histories(ahrefs_key, _dom_list, offline=True)) or {}
         _hist = {l: _hh.get(_doms[l]) for l in LANGUAGES}
@@ -1032,9 +1058,9 @@ if HAS_REVENUE:
 
     TAB["roi"].__enter__()
     if _est_possible and not st.session_state.get("ahrefs_est") and not CLIENT_MODE:
-        st.info("💡 No revenue data yet (waiting for GA4). You can get an **indicative** return based on the Ahrefs traffic "
-                "estimate of the linked pages. It takes about a minute the first time and uses Ahrefs API units.")
-        st.button("▶ Estimate return from Ahrefs traffic", key="ahrefs_est_btn",
+        st.info(t("💡 No revenue data yet (waiting for GA4). You can get an **indicative** return based on the Ahrefs traffic "
+                  "estimate of the linked pages. It takes about a minute the first time and uses Ahrefs API units."))
+        st.button(t("▶ Estimate return from Ahrefs traffic"), key="ahrefs_est_btn",
                   on_click=lambda: st.session_state.update(ahrefs_est=True))
     roi_total = render_roi_section(
         client=CLIENT,
@@ -1050,7 +1076,7 @@ if HAS_REVENUE:
         demo_mode=demo_mode,
         flags=FLAGS,
         window_days=PERIOD_DAYS if (use_ga4 and not demo_mode) else 90,
-        window_txt=PERIOD_TXT if (use_ga4 and not demo_mode) else "last 90 days",
+        window_txt=PERIOD_TXT if (use_ga4 and not demo_mode) else t("last 90 days"),
     )
 
     TAB["roi"].__exit__(None, None, None)
@@ -1106,7 +1132,7 @@ if HAS_REVENUE:
     TAB["reach"].__enter__()
     render_referral_section(
         per_lang={lang: {"referral": referral_data.get(lang), "links": raw_links.get(lang, pd.DataFrame())} for lang in LANGUAGES},
-        flags=FLAGS, demo_mode=demo_mode, period_txt=PERIOD_TXT if not demo_mode else "demo data",
+        flags=FLAGS, demo_mode=demo_mode, period_txt=PERIOD_TXT if not demo_mode else t("demo data"),
     )
     render_citations_section(raw_links, FLAGS, demo_mode)
     TAB["reach"].__exit__(None, None, None)
@@ -1173,7 +1199,7 @@ with TAB["advice"]:
             return
         _pairs = [(str(k).strip().lower(), c) for k, c in zip(_cand.get("Keyword", []), _cand.get("Country", []))]
         _res = _ahrefs_ui.load(
-            "lg_load", "Competition per keyword: links needed, and URL Rating of the linked pages",
+            "lg_load", t("Competition per keyword: links needed, and URL Rating of the linked pages"),
             _ac.pending_serps(_pairs) + _ac.pending_page_strength(_all),
             lambda: {"strength": _ac.get_page_strength(ahrefs_key, _all), "serps": _ac.get_serps(ahrefs_key, _pairs)},
             lambda: {"strength": _ac.get_page_strength(ahrefs_key, _all, offline=True),
@@ -1219,12 +1245,12 @@ with scorecard_box:
 
 # ── Overview: links per language + costs ───────────────────────────────────────
 TAB["links"].__enter__()
-st.metric("Links to check", broken_links if total_links else "—",
-          delta=(f"{broken_links} ⚠️" if broken_links else "All good") if total_links else "Nothing placed yet",
+st.metric(t("Links to check"), broken_links if total_links else "—",
+          delta=(f"{broken_links} ⚠️" if broken_links else t("All good")) if total_links else t("Nothing placed yet"),
           delta_color="inverse" if total_links else "off",
-          help="Number of backlinks returning a non-200 HTTP status code (e.g. 403 or 404). "
-               "The link may have been removed or blocked. Contact the publisher to resolve this.")
-st.markdown('<div class="section-title">Overview by language</div>', unsafe_allow_html=True)
+          help=t("Number of backlinks returning a non-200 HTTP status code (e.g. 403 or 404). "
+                 "The link may have been removed or blocked. Contact the publisher to resolve this."))
+st.markdown('<div class="section-title">' + t("Overview by language") + '</div>', unsafe_allow_html=True)
 col_chart, col_cards = st.columns([3, 1])
 
 with col_chart:
@@ -1239,7 +1265,7 @@ with col_chart:
             textfont=dict(color=NAVY, size=13, family="Roboto"),
         ))
         fig.update_layout(
-            **chart_layout("Links placed per language", 280),
+            **chart_layout(t("Links placed per language"), 280),
             showlegend=False,
             bargap=0.4,
             yaxis=AXIS_DEFAULT,
@@ -1247,7 +1273,7 @@ with col_chart:
         )
         st.plotly_chart(fig, width="stretch")
     else:
-        st.info("No links found for the selected filters.")
+        st.info(t("No links found for the selected filters."))
 
 with col_cards:
     for lang, cost in lang_costs.items():
@@ -1258,7 +1284,7 @@ with col_cards:
         <div class="lang-card">
             <div class="lang-name">{flag} {lang}</div>
             <div class="lang-cost">{fmt_eur(cost)}</div>
-            <div class="lang-sub">{cnt} links &nbsp;·&nbsp; avg {fmt_eur(avg_c)}/link</div>
+            <div class="lang-sub">{t("{n} links &nbsp;·&nbsp; avg {avg}/link", n=cnt, avg=fmt_eur(avg_c))}</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1275,22 +1301,22 @@ def _render_pipeline(lang: str, expanded: bool = False) -> None:
     opp = opp_data.get(lang, pd.DataFrame())
     if opp.empty:
         return
-    with st.expander(f"🎯 Opportunities pipeline — {lang} ({len(opp)})", expanded=expanded):
+    with st.expander(t("🎯 Opportunities pipeline — {lang} ({n})", lang=lang, n=len(opp)), expanded=expanded):
         approved    = opp[is_approved(opp["Approved?"])].copy() if "Approved?" in opp.columns else pd.DataFrame()
-        st.caption(f"Total in pipeline: **{len(opp)}** &nbsp;·&nbsp; Approved: **{len(approved)}**")
+        st.caption(t("Total in pipeline: **{n}** &nbsp;·&nbsp; Approved: **{m}**", n=len(opp), m=len(approved)))
         if "Price" in opp.columns and opp["Price"].notna().any():
-            st.caption(f"Proposed budget in this list: **{fmt_eur(opp['Price'].sum())}** "
-                       f"(not spent yet; the investment above only counts placed links)")
+            st.caption(t("Proposed budget in this list: **{amount}** "
+                         "(not spent yet; the investment above only counts placed links)", amount=fmt_eur(opp['Price'].sum())))
         opp_cols    = ["Domain", "DR", "Topic", "Price", "Proposed month", "Approved?", "Link to", "Anchor"]
         avail_opp   = [c for c in opp_cols if c in opp.columns]
         _show = opp[avail_opp].copy()
         for _c in _show.columns:                       # blank sheet cells: empty, not a grey "None"
             if _show[_c].dtype == object:
                 _show[_c] = _show[_c].fillna("")
-        st.dataframe(_show, width="stretch", hide_index=True, column_config={
-            "Price": st.column_config.NumberColumn("Price", format="€%,.0f"),
+        st.dataframe(_show, width="stretch", hide_index=True, column_config=_col_labels(_show, {
+            "Price": st.column_config.NumberColumn(t("Price"), format="€%,.0f"),
             "DR": st.column_config.NumberColumn("DR", format="%d"),
-            "Link to": st.column_config.LinkColumn("Link to")})
+            "Link to": st.column_config.LinkColumn(t("Link to"))}))
 
 
 for i, lang in enumerate(LANGUAGES):
@@ -1298,7 +1324,7 @@ for i, lang in enumerate(LANGUAGES):
         df = live_data.get(lang, pd.DataFrame())
 
         if df.empty:
-            st.info(f"No live links found for {lang} with the current filters.")
+            st.info(t("No live links found for {lang} with the current filters.", lang=lang))
             _render_pipeline(lang, expanded=True)
             continue
 
@@ -1308,16 +1334,16 @@ for i, lang in enumerate(LANGUAGES):
         l_avg_da = df["DA"].mean()   if "DA"    in df.columns else 0
         l_dofo   = (df["Link Type"] == "Dofollow").sum() if "Link Type" in df.columns else 0
         l_broken = (~df["Status code"].isin([200])).sum() if "Status code" in df.columns else 0
-        k1.metric("Live links", len(df),
-                  help=f"Number of live backlinks placed for {lang} in the selected period.")
-        k2.metric("Investment", fmt_eur(l_cost),
-                  help="Total cost of all placed backlinks for this language.")
-        k3.metric("Avg. DA", f"{l_avg_da:.0f}" if pd.notna(l_avg_da) and l_avg_da > 0 else "—",
-                  help="Average Domain Authority of the domains linking to your pages. "
-                       "Scale: 0–100. Above 40 is good; above 60 is excellent.")
-        k4.metric("Broken links", l_broken,
+        k1.metric(t("Live links"), len(df),
+                  help=t("Number of live backlinks placed for {lang} in the selected period.", lang=lang))
+        k2.metric(t("Investment"), fmt_eur(l_cost),
+                  help=t("Total cost of all placed backlinks for this language."))
+        k3.metric(t("Avg. DA"), f"{l_avg_da:.0f}" if pd.notna(l_avg_da) and l_avg_da > 0 else "—",
+                  help=t("Average Domain Authority of the domains linking to your pages. "
+                         "Scale: 0–100. Above 40 is good; above 60 is excellent."))
+        k4.metric(t("Broken links"), l_broken,
                   delta="⚠️" if l_broken else "OK", delta_color="inverse",
-                  help="Links not returning HTTP 200. Check whether they are still live.")
+                  help=t("Links not returning HTTP 200. Check whether they are still live."))
 
         # Charts row 1
         ch1, ch2 = st.columns(2)
@@ -1335,20 +1361,20 @@ for i, lang in enumerate(LANGUAGES):
                 fig_t = go.Figure()
                 fig_t.add_trace(go.Bar(
                     x=monthly["Month"], y=monthly["Links"],
-                    name="Links", marker_color=NAVY, yaxis="y",
+                    name=t("Links"), marker_color=NAVY, yaxis="y",
                 ))
                 fig_t.add_trace(go.Scatter(
                     x=monthly["Month"], y=monthly["Cost"],
-                    name="Cost (€)", mode="lines+markers",
+                    name=t("Cost (€)"), mode="lines+markers",
                     line=dict(color=PINK, width=2),
                     marker=dict(size=6),
                     yaxis="y2",
                 ))
                 fig_t.update_layout(
-                    **chart_layout(f"Links & cost per month — {lang}"),
+                    **chart_layout(t("Links & cost per month — {lang}", lang=lang)),
                     legend=dict(orientation="h", y=-0.25, font=dict(size=10)),
-                    yaxis=dict(gridcolor="#E8ECF2", showgrid=True, zeroline=False, title="# Links"),
-                    yaxis2=dict(overlaying="y", side="right", showgrid=False, zeroline=False, title="Cost (€)"),
+                    yaxis=dict(gridcolor="#E8ECF2", showgrid=True, zeroline=False, title=t("# Links")),
+                    yaxis2=dict(overlaying="y", side="right", showgrid=False, zeroline=False, title=t("Cost (€)")),
                     xaxis=AXIS_NO_GRID,
                     barmode="group",
                 )
@@ -1359,15 +1385,18 @@ for i, lang in enumerate(LANGUAGES):
                 fig_da = px.histogram(
                     df.dropna(subset=["DA"]),
                     x="DA", nbins=12,
-                    title=f"Domain Authority distribution — {lang}",
+                    title=t("Domain Authority distribution — {lang}", lang=lang),
                     color_discrete_sequence=[PINK],
                 )
                 fig_da.update_layout(
-                    **chart_layout(f"Domain Authority distribution — {lang}"),
-                    yaxis=AXIS_DEFAULT,
+                    **chart_layout(t("Domain Authority distribution — {lang}", lang=lang)),
+                    # English keeps Plotly's own axis title ("count"); Dutch gets a translated one
+                    yaxis=dict(**AXIS_DEFAULT, title=t("Number of links")) if is_nl() else AXIS_DEFAULT,
                     xaxis=dict(**AXIS_NO_GRID, title="Domain Authority"),
                 )
                 fig_da.update_traces(marker_line_width=0)
+                if is_nl():      # English keeps Plotly's own hover text
+                    fig_da.update_traces(hovertemplate="DA: %{x}<br>" + t("Number of links") + ": %{y}<extra></extra>")
                 st.plotly_chart(fig_da, width="stretch")
 
         # Charts row 2: cost vs. revenue per landing page
@@ -1393,9 +1422,9 @@ for i, lang in enumerate(LANGUAGES):
                     textfont=dict(size=10, color=NAVY),
                 ))
                 fig_lp.update_layout(
-                    **chart_layout(f"Cost per landing page — {lang}"),
+                    **chart_layout(t("Cost per landing page — {lang}", lang=lang)),
                     yaxis=AXIS_NO_GRID,
-                    xaxis=dict(**AXIS_DEFAULT, title="Cost (€)"),
+                    xaxis=dict(**AXIS_DEFAULT, title=t("Cost (€)")),
                 )
                 st.plotly_chart(fig_lp, width="stretch")
 
@@ -1423,25 +1452,25 @@ for i, lang in enumerate(LANGUAGES):
                         textfont=dict(size=10, color=NAVY),
                     ))
                     fig_rev.update_layout(
-                        **chart_layout(f"Revenue per landing page — {lang} (GA4)"),
+                        **chart_layout(t("Revenue per landing page — {lang} (GA4)", lang=lang)),
                         yaxis=AXIS_NO_GRID,
-                        xaxis=dict(**AXIS_DEFAULT, title="Revenue (€)"),
+                        xaxis=dict(**AXIS_DEFAULT, title=t("Revenue (€)")),
                     )
                     st.plotly_chart(fig_rev, width="stretch")
                 else:
-                    st.info("No GA4 revenue data matched to these landing pages yet.")
+                    st.info(t("No GA4 revenue data matched to these landing pages yet."))
             else:
-                st.info("Revenue per landing page is not connected yet." if CLIENT_MODE else
+                st.info(t("Revenue per landing page is not connected yet.") if CLIENT_MODE else t(
                     "💡 Connect **Google Analytics 4** to see revenue per landing page here — "
                     "fully automatic once configured, no manual work. See sidebar for setup steps."
-                )
+                ))
 
         # Landing page performance table
         lp_info_col, _ = st.columns([4, 1])
         with lp_info_col:
-            st.markdown('<div class="section-title">Landing page performance</div>', unsafe_allow_html=True)
-        with st.expander("ℹ️ What do these columns mean?", expanded=False):
-            st.markdown("""
+            st.markdown('<div class="section-title">' + t("Landing page performance") + '</div>', unsafe_allow_html=True)
+        with st.expander(t("ℹ️ What do these columns mean?"), expanded=False):
+            st.markdown(t("""
 | Column | Description |
 |--------|-------------|
 | **# Links** | Number of backlinks pointing to this landing page |
@@ -1460,7 +1489,7 @@ for i, lang in enumerate(LANGUAGES):
 | **Revenue vs. cost** | Revenue divided by link-building cost for this page — above 1.0x means the revenue of the linked page is higher than its link budget (an indication, not proof that the links caused it) |
 
 > **Tip:** Low avg. DA + poor GSC position = more high-quality links needed. High DA + strong position + high revenue vs. cost = campaign is working.
-""")
+"""))
 
         lp_table = get_landing_page_summary(df)
 
@@ -1479,7 +1508,7 @@ for i, lang in enumerate(LANGUAGES):
         elif ahrefs_client and not lp_table.empty:
             from modules.ahrefs_ui import gated as _gated_lp
             urls        = lp_table["Landing Page"].dropna().tolist()
-            ahrefs_data = _gated_lp(f"lp_load_{lang}", f"Ahrefs columns for {lang} landing pages",
+            ahrefs_data = _gated_lp(f"lp_load_{lang}", t("Ahrefs columns for {lang} landing pages", lang=lang),
                                     ahrefs_client.pending_landing(urls),
                                     lambda: ahrefs_client.enrich_landing_pages(urls))
             if ahrefs_data:
@@ -1509,69 +1538,73 @@ for i, lang in enumerate(LANGUAGES):
                 lp_table[_c] = lp_table["Landing Page"].map(lambda u, c=_c: _ksd.get(_ba.norm_key(u), {}).get(c))
 
         col_cfg = {
-            "Landing Page": st.column_config.LinkColumn("Landing Page", max_chars=55),
+            "Landing Page": st.column_config.LinkColumn(t("Landing Page"), max_chars=55),
             "URL Rating": st.column_config.NumberColumn("URL Rating", format="%.0f",
-                help="Ahrefs URL Rating of the landing page itself (0-100): the strength of the links pointing to this exact page."),
-            "Ref. domains (page)": st.column_config.NumberColumn("Websites linking to page", format="%,.0f",
-                help="Referring domains to this exact page according to Ahrefs: all links, not only the ones we placed."),
-            "Top keyword": st.column_config.TextColumn("Top keyword", help="The search term this page is seen for most (Search Console, 90 days)."),
-            "Keywords": st.column_config.NumberColumn("Ranking keywords", format="%d",
-                help="Search terms this page was shown for at least 10 times in 90 days (Search Console)."),
-            "Top 10 keywords": st.column_config.NumberColumn("In top 10", format="%d"),
-            "Opportunity keywords": st.column_config.NumberColumn("Opportunities (pos. 4-20)", format="%d",
-                help="Search terms on positions 4 to 20 that were seen at least 100 times in 90 days. See the list below the table."),
-            "# Links":       st.column_config.NumberColumn("# Links", format="%d"),
-            "Total Cost (€)": st.column_config.NumberColumn("Cost", format="€%,.0f"),
-            "Avg DA":        st.column_config.ProgressColumn("Avg DA", min_value=0, max_value=100, format="%.0f"),
+                help=t("Ahrefs URL Rating of the landing page itself (0-100): the strength of the links pointing to this exact page.")),
+            "Ref. domains (page)": st.column_config.NumberColumn(t("Websites linking to page"), format="%,.0f",
+                help=t("Referring domains to this exact page according to Ahrefs: all links, not only the ones we placed.")),
+            "Top keyword": st.column_config.TextColumn(t("Top keyword"), help=t("The search term this page is seen for most (Search Console, 90 days).")),
+            "Keywords": st.column_config.NumberColumn(t("Ranking keywords"), format="%d",
+                help=t("Search terms this page was shown for at least 10 times in 90 days (Search Console).")),
+            "Top 10 keywords": st.column_config.NumberColumn(t("In top 10"), format="%d"),
+            "Opportunity keywords": st.column_config.NumberColumn(t("Opportunities (pos. 4-20)"), format="%d",
+                help=t("Search terms on positions 4 to 20 that were seen at least 100 times in 90 days. See the list below the table.")),
+            "# Links":       st.column_config.NumberColumn(t("# Links"), format="%d"),
+            "Total Cost (€)": st.column_config.NumberColumn(t("Cost"), format="€%,.0f"),
+            "Avg DA":        st.column_config.ProgressColumn(t("Avg DA"), min_value=0, max_value=100, format="%.0f"),
             "Dofollow":      st.column_config.NumberColumn("Dofollow", format="%d"),
             "Live (200)":    st.column_config.NumberColumn("Live (200)", format="%d"),
         }
         if "GSC Position" in lp_table.columns:
-            col_cfg["GSC Position"] = st.column_config.NumberColumn("GSC Position", format="%.1f")
+            col_cfg["GSC Position"] = st.column_config.NumberColumn(t("GSC Position"), format="%.1f")
         for _c, _lbl in (("GSC Clicks", "GSC Clicks"), ("GSC Impressions", "GSC Impressions"), ("Sessions", "Sessions (GA4)")):
             if _c in lp_table.columns:
-                col_cfg[_c] = st.column_config.NumberColumn(_lbl, format="%,.0f")
+                col_cfg[_c] = st.column_config.NumberColumn(t(_lbl), format="%,.0f")
         if "Ahrefs Avg. Pos." in lp_table.columns:
-            col_cfg["Ahrefs Avg. Pos."] = st.column_config.NumberColumn("Ahrefs Avg. Pos.", format="%.1f")
+            col_cfg["Ahrefs Avg. Pos."] = st.column_config.NumberColumn(t("Ahrefs Avg. Pos."), format="%.1f")
         if "Ahrefs Traffic" in lp_table.columns:
-            col_cfg["Ahrefs Traffic"] = st.column_config.NumberColumn("Ahrefs Traffic", format="%d")
+            col_cfg["Ahrefs Traffic"] = st.column_config.NumberColumn(t("Ahrefs Traffic"), format="%d")
         if "Revenue" in lp_table.columns:
-            col_cfg["Revenue"] = st.column_config.NumberColumn("Revenue (GA4)", format="€%,.0f")
+            col_cfg["Revenue"] = st.column_config.NumberColumn(t("Revenue (GA4)"), format="€%,.0f")
         if "Conversions" in lp_table.columns:
-            col_cfg["Conversions"] = st.column_config.NumberColumn("Conversions", format="%,.0f")
+            col_cfg["Conversions"] = st.column_config.NumberColumn(t("Conversions"), format="%,.0f")
         if "ROI" in lp_table.columns:
             lp_table = lp_table.rename(columns={"ROI": "Revenue vs. cost"})
+            # can exceed 1,000 and never had a thousands separator: only the decimal point differs in Dutch
             lp_table["Revenue vs. cost"] = lp_table["Revenue vs. cost"].map(
-                lambda v: "" if pd.isna(v) else f"{float(v):.1f}x")
+                lambda v: "" if pd.isna(v) else (f"{float(v):.1f}x".replace(".", ",") if is_nl() else f"{float(v):.1f}x"))
 
-        st.dataframe(lp_table, width="stretch", hide_index=True, column_config=col_cfg)
+        st.dataframe(lp_table, width="stretch", hide_index=True, column_config=_col_labels(lp_table, col_cfg))
 
         # Keywords per landing page: which terms rank, and where the opportunities are
         if not _ks.empty and not lp_table.empty:
-            st.markdown('<div class="section-title">Keywords per landing page</div>', unsafe_allow_html=True)
-            st.markdown('<div class="section-hint">Which search terms a page ranks for in Google (Search Console, last 90 days). '
-                        'Terms on positions 4 to 20 that are seen often are the opportunities: the page is already shown, a '
-                        'higher position brings the clicks.</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-title">' + t("Keywords per landing page") + '</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-hint">'
+                        + t('Which search terms a page ranks for in Google (Search Console, last 90 days). '
+                            'Terms on positions 4 to 20 that are seen often are the opportunities: the page is already shown, a '
+                            'higher position brings the clicks.') + '</div>', unsafe_allow_html=True)
             _have = [u for u in lp_table["Landing Page"].dropna() if _ba.norm_key(u) in _ksd]
             _kc1, _kc2 = st.columns([3, 1])
-            _klab = {f"{u}  ({_ksd[_ba.norm_key(u)]['Keywords']} keywords)": u for u in _have}
-            _kp = _klab[_kc1.selectbox("Landing page", list(_klab), key=f"kw_page_{lang}")]
-            _only = _kc2.toggle("Opportunities only", value=False, key=f"kw_only_{lang}",
-                                help="Only search terms on positions 4 to 20 that were seen at least 100 times.")
+            _klab = {t("{url}  ({n} keywords)", url=u, n=_ksd[_ba.norm_key(u)]['Keywords']): u for u in _have}
+            _kp = _klab[_kc1.selectbox(t("Landing page"), list(_klab), key=f"kw_page_{lang}")]
+            _only = _kc2.toggle(t("Opportunities only"), value=False, key=f"kw_only_{lang}",
+                                help=t("Only search terms on positions 4 to 20 that were seen at least 100 times."))
             _kt = _kw.page_keywords(_pq, _kp)
             _nopp = int(_kt["Is opportunity"].sum())
             if _only:
                 _kt = _kt[_kt["Is opportunity"]]
-            st.caption(f"{_nopp} opportunities for this page: search terms on positions 4 to 20 that were seen at least "
-                       f"{_kw.OPP_MIN_IMPRESSIONS} times in 90 days.")
-            st.dataframe(_kt.drop(columns=["Is opportunity"]), width="stretch", hide_index=True, column_config={
-                "Position": st.column_config.NumberColumn("Avg. position", format="%.1f"),
-                "Impressions": st.column_config.NumberColumn("Seen in Google (90d)", format="%,.0f"),
-                "Clicks": st.column_config.NumberColumn("Clicks (90d)", format="%,.0f"),
-                "CTR": st.column_config.NumberColumn("Click rate", format="%.1f%%"),
-                "Opportunity": st.column_config.TextColumn("Where it stands")})
+            st.caption(t("{n} opportunities for this page: search terms on positions 4 to 20 that were seen at least "
+                         "{min} times in 90 days.", n=_nopp, min=_kw.OPP_MIN_IMPRESSIONS))
+            _ktd = _kt.drop(columns=["Is opportunity"])
+            _ktd = _ktd.assign(Opportunity=tr_values(_ktd["Opportunity"]))      # the labels stay English in the model
+            st.dataframe(_ktd, width="stretch", hide_index=True, column_config=_col_labels(_ktd, {
+                "Position": st.column_config.NumberColumn(t("Avg. position"), format="%.1f"),
+                "Impressions": st.column_config.NumberColumn(t("Seen in Google (90d)"), format="%,.0f"),
+                "Clicks": st.column_config.NumberColumn(t("Clicks (90d)"), format="%,.0f"),
+                "CTR": st.column_config.NumberColumn(t("Click rate"), format="%.1f%%"),
+                "Opportunity": st.column_config.TextColumn(t("Where it stands"))}))
 
-        with st.expander(f"📋 All live links — {lang} ({len(df)})"):
+        with st.expander(t("📋 All live links — {lang} ({n})", lang=lang, n=len(df))):
             show_cols = ["LL Date", "Live Link", "Domain", "DA", "Link Type", "Status code",
                          "Link to", "Anchor text", "Price", "Target campaign"]
             available = [c for c in show_cols if c in df.columns]
@@ -1579,13 +1612,13 @@ for i, lang in enumerate(LANGUAGES):
                 (df[available].sort_values("LL Date", ascending=False) if "LL Date" in df.columns else df[available])
                 .apply(lambda c: c.fillna("") if c.dtype == object else c),
                 width="stretch", hide_index=True,
-                column_config={
-                    "LL Date": st.column_config.DateColumn("Date live", format="DD-MM-YYYY"),
-                    "Live Link": st.column_config.LinkColumn("Live link"),
-                    "Link to": st.column_config.LinkColumn("Links to"),
-                    "Price": st.column_config.NumberColumn("Price", format="€%,.0f"),
-                    "Status code": st.column_config.NumberColumn("Status", format="%d"),
-                },
+                column_config=_col_labels(df[available], {
+                    "LL Date": st.column_config.DateColumn(t("Date live"), format="DD-MM-YYYY"),
+                    "Live Link": st.column_config.LinkColumn(t("Live link")),
+                    "Link to": st.column_config.LinkColumn(t("Links to")),
+                    "Price": st.column_config.NumberColumn(t("Price"), format="€%,.0f"),
+                    "Status code": st.column_config.NumberColumn(t("Status"), format="%d"),
+                }),
             )
 
         _render_pipeline(lang)
@@ -1596,16 +1629,17 @@ if broken_links > 0 and "Status code" in all_live.columns:
     st.divider()
     st.markdown(f"""
     <div class="broken-alert">
-        ⚠️ <strong>{broken_links} link(s)</strong> {"did not load normally at the last check." if CLIENT_MODE else
-        "returned a non-200 status code. Check whether they are still live and contact the publisher if needed."}
+        ⚠️ <strong>{t("{n} link(s)", n=broken_links)}</strong> {t("did not load normally at the last check.") if CLIENT_MODE else
+        t("returned a non-200 status code. Check whether they are still live and contact the publisher if needed.")}
     </div>
     """, unsafe_allow_html=True)
     want_cols = ["Live Link", "Language", "Domain", "Status code", "Price", "Link to"]
     show_cols = [c for c in want_cols if c in all_live.columns]
     broken_df = all_live[~all_live["Status code"].isin([200])][show_cols]
-    st.dataframe(broken_df, width="stretch", hide_index=True, column_config={
-        "Live Link": st.column_config.LinkColumn("Live link"), "Link to": st.column_config.LinkColumn("Links to"),
-        "Price": st.column_config.NumberColumn("Price", format="€%,.0f"), "Status code": st.column_config.NumberColumn("Status", format="%d")})
+    st.dataframe(broken_df, width="stretch", hide_index=True, column_config=_col_labels(broken_df, {
+        "Live Link": st.column_config.LinkColumn(t("Live link")), "Link to": st.column_config.LinkColumn(t("Links to")),
+        "Price": st.column_config.NumberColumn(t("Price"), format="€%,.0f"),
+        "Status code": st.column_config.NumberColumn(t("Status"), format="%d")}))
 
 if not CLIENT_MODE:      # runs live HTTP checks on a button press: an analyst tool
     render_health_section(raw_links, FLAGS, demo_mode)
@@ -1619,10 +1653,10 @@ def render_impact_analysis():
     st.divider()
     ia_title_col, ia_info_col = st.columns([5, 1])
     with ia_title_col:
-        st.markdown('<div class="section-title">📈 Impact analysis: ranking over time</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">' + t("📈 Impact analysis: ranking over time") + '</div>', unsafe_allow_html=True)
 
-    with st.expander("ℹ️ How does this chart work?", expanded=False):
-        st.markdown(f"""
+    with st.expander(t("ℹ️ How does this chart work?"), expanded=False):
+        st.markdown(t("""
     **Purpose:** Shows whether placed backlinks are actually improving the organic ranking of a landing page.
 
     **How to read the chart:**
@@ -1641,9 +1675,9 @@ def render_impact_analysis():
     You can directly see whether a link placed in month X leads to a ranking improvement in month X+1 or X+2.
 
     **Note:** Link building typically takes 4–12 weeks before its effect becomes visible in rankings.
-    """)
+    """))
 
-    st.caption("Select a landing page to visualise the ranking impact of placed backlinks.")
+    st.caption(t("Select a landing page to visualise the ranking impact of placed backlinks."))
 
     all_lp_options = []
     for lang in LANGUAGES:
@@ -1653,21 +1687,21 @@ def render_impact_analysis():
                 all_lp_options.append({"url": url, "lang": lang})
 
     if not all_lp_options:
-        st.info("No landing pages available for analysis yet." if CLIENT_MODE else
-                "No landing pages available for analysis. Upload the Excel database.")
+        st.info(t("No landing pages available for analysis yet.") if CLIENT_MODE else
+                t("No landing pages available for analysis. Upload the Excel database."))
     else:
         ia_col1, ia_col2, ia_col3 = st.columns([1, 3, 1])
         with ia_col1:
-            ia_lang = st.selectbox("Language", LANGUAGES, key="ia_lang")
+            ia_lang = st.selectbox(t("Language"), LANGUAGES, key="ia_lang")
         with ia_col2:
             lang_lp = [item["url"] for item in all_lp_options if item["lang"] == ia_lang]
             if lang_lp:
-                ia_url = st.selectbox("Landing page", lang_lp, key="ia_url")
+                ia_url = st.selectbox(t("Landing page"), lang_lp, key="ia_url")
             else:
-                st.info(f"No landing pages available for {ia_lang}.")
+                st.info(t("No landing pages available for {lang}.", lang=ia_lang))
                 ia_url = None
         with ia_col3:
-            ia_months = st.slider("Months back", min_value=3, max_value=12, value=6, key="ia_months")
+            ia_months = st.slider(t("Months back"), min_value=3, max_value=12, value=6, key="ia_months")
 
         if ia_url:
             ia_events = pd.concat(
@@ -1697,7 +1731,7 @@ def render_impact_analysis():
             elif ahrefs_client:
                 from modules.ahrefs_ui import gated as _gated_ia
                 ahrefs_history = _gated_ia(
-                    f"ia_load_{ia_months}", f"Ahrefs position history ({ia_months} months)",
+                    f"ia_load_{ia_months}", t("Ahrefs position history ({n} months)", n=ia_months),
                     ahrefs_client.pending_position_history(ia_url, ia_months),
                     lambda: ahrefs_client.get_position_history(ia_url, ia_months))
                 if ahrefs_history is None:
@@ -1709,10 +1743,10 @@ def render_impact_analysis():
             )
 
             if not has_data:
-                st.warning("No position history for this page yet." if CLIENT_MODE else
+                st.warning(t("No position history for this page yet.") if CLIENT_MODE else t(
                     "No historical position data available. "
                     "Upload a GSC export with the date dimension enabled, or check the Ahrefs API connection."
-                )
+                ))
             else:
                 short_label = "/" + "/".join(ia_url.rstrip("/").split("/")[-2:])
                 fig_impact  = go.Figure()
@@ -1736,7 +1770,7 @@ def render_impact_analysis():
                 ]:
                     if pos < y_max:
                         fig_impact.add_annotation(
-                            x=1, xref="paper", y=pos, text=label,
+                            x=1, xref="paper", y=pos, text=t(label),
                             showarrow=False, font=dict(size=9, color=color),
                             xanchor="right", yanchor="middle",
                         )
@@ -1746,10 +1780,10 @@ def render_impact_analysis():
                         x=ahrefs_history["date"],
                         y=ahrefs_history["avg_position"],
                         mode="lines+markers",
-                        name="Avg. position (Ahrefs)",
+                        name=t("Avg. position (Ahrefs)"),
                         line=dict(color=NAVY, width=2.5),
                         marker=dict(size=7, color=NAVY, symbol="circle"),
-                        hovertemplate="<b>%{x|%b %Y}</b><br>Position: %{y:.1f}<extra></extra>",
+                        hovertemplate=t("<b>%{x|%b %Y}</b><br>Position: %{y:.1f}<extra></extra>"),
                     ))
 
                 if not gsc_history.empty:
@@ -1757,10 +1791,10 @@ def render_impact_analysis():
                         x=gsc_history["date"],
                         y=gsc_history["gsc_position"],
                         mode="lines+markers",
-                        name="Avg. position (GSC)",
+                        name=t("Avg. position (GSC)"),
                         line=dict(color=TEAL, width=2, dash="dot"),
                         marker=dict(size=6, color=TEAL, symbol="diamond"),
-                        hovertemplate="<b>%{x|%d %b %Y}</b><br>GSC position: %{y:.1f}<extra></extra>",
+                        hovertemplate=t("<b>%{x|%d %b %Y}</b><br>GSC position: %{y:.1f}<extra></extra>"),
                     ))
 
                 if not ia_events.empty and "LL Date" in ia_events.columns:
@@ -1783,9 +1817,9 @@ def render_impact_analysis():
                         )
 
                 fig_impact.update_layout(
-                    **chart_layout(f"Ranking over time: {short_label}", 450),
+                    **chart_layout(t("Ranking over time: {page}", page=short_label), 450),
                     yaxis=dict(
-                        title="Average organic position",
+                        title=t("Average organic position"),
                         autorange="reversed",
                         range=[y_max, 0],
                         gridcolor="#E8ECF2",
@@ -1793,7 +1827,7 @@ def render_impact_analysis():
                         zeroline=False,
                         ticksuffix="  ",
                     ),
-                    xaxis=dict(title="Date", showgrid=False, zeroline=False),
+                    xaxis=dict(title=t("Date"), showgrid=False, zeroline=False),
                     legend=dict(orientation="h", y=1.08, x=0, font=dict(size=11)),
                     hovermode="x unified",
                     hoverlabel=dict(bgcolor="white", font_size=11, font_family="Roboto"),
@@ -1806,26 +1840,26 @@ def render_impact_analysis():
                     first_pos = valid.iloc[0]
                     last_pos  = valid.iloc[-1]
                     delta_pos = first_pos - last_pos
-                    s1.metric("Position start of period", f"{first_pos:.1f}",
-                              help="Average organic position at the start of the selected period.")
-                    s2.metric("Position now", f"{last_pos:.1f}",
-                              delta=f"{'-' if delta_pos < 0 else '+'}{abs(delta_pos):.1f}",
+                    s1.metric(t("Position start of period"), num(first_pos, 1),
+                              help=t("Average organic position at the start of the selected period."))
+                    s2.metric(t("Position now"), num(last_pos, 1),
+                              delta=f"{'-' if delta_pos < 0 else '+'}{num(abs(delta_pos), 1)}",
                               delta_color="inverse" if delta_pos < 0 else "normal",
-                              help="Current average organic position. Green = improvement vs. start of period.")
+                              help=t("Current average organic position. Green = improvement vs. start of period."))
                 if not ia_events.empty:
-                    s3.metric("Backlinks built", len(ia_events),
-                              help="Number of backlinks placed to this landing page in the visible period.")
+                    s3.metric(t("Backlinks built"), len(ia_events),
+                              help=t("Number of backlinks placed to this landing page in the visible period."))
                     avg_link_da = ia_events["DA"].mean() if "DA" in ia_events.columns else None
                     if pd.notna(avg_link_da):
-                        s4.metric("Avg. DA of placed links", f"{avg_link_da:.0f}",
-                                  help="Average Domain Authority of the domains that placed links. "
-                                       "Higher DA = more authority transferred to the landing page.")
+                        s4.metric(t("Avg. DA of placed links"), f"{avg_link_da:.0f}",
+                                  help=t("Average Domain Authority of the domains that placed links. "
+                                         "Higher DA = more authority transferred to the landing page."))
 
                 if gsc_history.empty and not CLIENT_MODE:
-                    st.caption(
+                    st.caption(t(
                         "💡 **Tip:** Upload a GSC export with the date dimension enabled for daily position data. "
                         "In Search Console: Performance → enable 'Date' → Export CSV."
-                    )
+                    ))
 
 
 if not CLIENT_MODE:
@@ -1838,7 +1872,7 @@ if not CLIENT_MODE:
 st.markdown(f"""
 <div class="dash-footer">
     Artefact Linkbuilding Dashboard &nbsp;·&nbsp; Template v2.0 &nbsp;·&nbsp;
-    Client: <strong>{CLIENT}</strong> &nbsp;·&nbsp;
+    {t("Client:")} <strong>{CLIENT}</strong> &nbsp;·&nbsp;
     {datetime.now().strftime('%d-%m-%Y')}
 </div>
 """, unsafe_allow_html=True)

@@ -16,6 +16,8 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from modules.i18n import t, num, pct, money, is_nl
+
 # Proposed budget change per signal, for the next period of the same length. Deliberately modest steps.
 STEP = {"increase": 0.25, "maintain": 0.0, "decrease": -0.25, "unknown": 0.0}
 WAIT_MONTHS = 3            # links younger than this are too young to judge
@@ -83,19 +85,24 @@ def market_conclusion(mt: pd.DataFrame, currency: str = "€") -> list[str]:
     if not judged.empty and spent > 0:
         delta = proposed / spent - 1
         word = "raise" if delta > 0.02 else ("lower" if delta < -0.02 else "keep")
+        # Not shown anywhere (budget_ui leaves it out on the "Proposal" prefix), so it stays English.
         out.append(f"Proposal: {word} the total link budget for the next period from {currency}{spent:,.0f} to "
                    f"{currency}{proposed:,.0f} ({delta:+.0%}), split per market as in the table.")
     up = judged[judged["key"] == "increase"]["Market"].tolist()
     down = judged[judged["key"] == "decrease"]["Market"].tolist()
     if up:
-        out.append(f"The money works best in {', '.join(up)}: revenue on the linked pages is well above the link budget there.")
+        out.append(t("The money works best in {markets}: revenue on the linked pages is well above the link budget there.",
+                     markets=", ".join(up)))
     if down:
-        tgt = f" and move it to {up[0]}" if up else ""
-        out.append(f"In {', '.join(down)} the linked pages do not yet earn back their links: spend less there{tgt}, "
-                   "and check the pages themselves before adding links.")
+        if up:
+            out.append(t("In {markets} the linked pages do not yet earn back their links: spend less there and move it to "
+                         "{to}, and check the pages themselves before adding links.", markets=", ".join(down), to=up[0]))
+        else:
+            out.append(t("In {markets} the linked pages do not yet earn back their links: spend less there, "
+                         "and check the pages themselves before adding links.", markets=", ".join(down)))
     unknown = mt[mt["key"] == "unknown"]["Market"].tolist()
     if unknown:
-        out.append(f"Not enough spend or revenue data to judge {', '.join(unknown)} yet.")
+        out.append(t("Not enough spend or revenue data to judge {markets} yet.", markets=", ".join(unknown)))
     return out
 
 
@@ -138,8 +145,8 @@ def page_table(links: pd.DataFrame, gsc: pd.DataFrame | None = None, status: pd.
         n = len(grp)
         action, why = _page_action(n, months_last, pos, m.get("Impressions") or 0, stt)
         if k.split("/", 1)[-1] == "" and n >= MANY_LINKS and action != "wait":
-            action, why = "pause", (f"The homepage already has {n} links and is found through the brand name anyway; "
-                                     "the next links do more on category pages.")
+            action, why = "pause", t("The homepage already has {n} links and is found through the brand name anyway; "
+                                     "the next links do more on category pages.", n=n)
         rows.append({"Page": grp["Link to"].iloc[0], "Links": n, "Spent": float(grp["_p"].sum()),
                      "First link": first, "Latest link": last,
                      "Clicks (90d)": m.get("Clicks"), "Impressions (90d)": m.get("Impressions"), "Position": pos, "Development": stt or "",
@@ -152,26 +159,29 @@ def page_table(links: pd.DataFrame, gsc: pd.DataFrame | None = None, status: pd.
 
 def _page_action(n_links: int, months_since_last, pos, impressions: float, status) -> tuple[str, str]:
     if months_since_last is not None and months_since_last < WAIT_MONTHS and status not in ("Accelerating",):
-        return "wait", f"First link is less than {WAIT_MONTHS} months old; links need about that long to show."
+        return "wait", t("First link is less than {months} months old; links need about that long to show.",
+                         months=WAIT_MONTHS)
     has_pos = pos is not None and not pd.isna(pos)
     if status == "Accelerating":
         if has_pos and pos <= TOP_POS:
-            return "keep", f"Grows faster than before and already ranks around position {pos:.0f}."
-        return "more", "Grows faster than before the links" + (f" and ranks around position {pos:.0f}, so more can be won." if has_pos else ".")
+            return "keep", t("Grows faster than before and already ranks around position {pos}.", pos=num(pos))
+        return "more", (t("Grows faster than before the links and ranks around position {pos}, so more can be won.", pos=num(pos))
+                        if has_pos else t("Grows faster than before the links."))
     if status in ("Slowing", "Stable") and n_links >= MANY_LINKS:
-        return "pause", f"{n_links} links, but no faster growth than before. Check content, technique and internal links first."
+        return "pause", t("{n} links, but no faster growth than before. Check content, technique and internal links first.",
+                          n=n_links)
     if status in ("Slowing", "Stable"):
-        return "one_more", f"No clear effect yet with {n_links} link(s)."
+        return "one_more", t("No clear effect yet with {n} link(s).", n=n_links)
     # No revenue development (new page, no GA4): fall back on Google position.
     if has_pos and PUSH_POS[0] <= pos <= PUSH_POS[1] and impressions > 0:
         if n_links >= MANY_LINKS:
-            return "one_more", f"Ranks around position {pos:.0f} with {n_links} links; one more, then evaluate."
-        return "more", f"Ranks around position {pos:.0f}: close to the top, where an extra link counts most."
+            return "one_more", t("Ranks around position {pos} with {n} links; one more, then evaluate.", pos=num(pos), n=n_links)
+        return "more", t("Ranks around position {pos}: close to the top, where an extra link counts most.", pos=num(pos))
     if has_pos and pos < PUSH_POS[0]:
-        return "keep", f"Already ranks around position {pos:.0f}."
+        return "keep", t("Already ranks around position {pos}.", pos=num(pos))
     if has_pos:
-        return "watch", f"Ranks around position {pos:.0f}: far from page 1, links alone will not lift it."
-    return "watch", "No Google data for this page in the last 90 days."
+        return "watch", t("Ranks around position {pos}: far from page 1, links alone will not lift it.", pos=num(pos))
+    return "watch", t("No Google data for this page in the last 90 days.")
 
 
 # ── 3. Next targets ────────────────────────────────────────────────────────────
@@ -246,7 +256,7 @@ def next_targets(gsc: pd.DataFrame | None, linked_urls, host: str = "", n: int =
     s = s[s["_k"].str.split("/", n=1).str[1].fillna("").str.len() > 1]   # section roots like /c/ are not link targets
     s = s[~s["_k"].str.contains("=", regex=False)]   # filtered views (/f/Material=Jute) are not link targets
     if exclude_paths:
-        s = s[~s["_k"].apply(lambda k: any(x in k for x in exclude_paths))]
+        s = s[~s["_k"].apply(lambda k: any(x in k for x in exclude_paths)).astype(bool)]   # astype: an empty frame gives an object mask
     s = s[s["Page"].astype(str).str.contains("#") == False]  # noqa: E712  (jump links duplicate their page)
     pos = pd.to_numeric(s["Avg Position"], errors="coerce")
     imp = pd.to_numeric(s["Impressions"], errors="coerce").fillna(0)
@@ -342,8 +352,8 @@ def allocation(pages: pd.DataFrame | None, targets: pd.DataFrame | None, value_p
         for _, r in targets.iterrows():
             rows.append({"Market": r.get("Market", ""), "Page": r["Page"], "Links so far": 0, "Position": r["Position"],
                          "Impressions (90d)": r["Impressions (90d)"],
-                         "Why here": f"No links yet; ranks around position {r['Position']:.0f} with "
-                                     f"{r['Impressions (90d)']:,.0f} impressions.", "_kind": "new"})
+                         "Why here": t("No links yet; ranks around position {pos} with {imp} impressions.",
+                                       pos=num(r["Position"]), imp=num(r["Impressions (90d)"])), "_kind": "new"})
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
@@ -352,7 +362,7 @@ def allocation(pages: pd.DataFrame | None, targets: pd.DataFrame | None, value_p
     df["Target position"] = pd.to_numeric(pd.Series([target_position(p) if pd.notna(p) else None for p in df["Position"]],
                                                      index=df.index), errors="coerce")
     df["CTR now"] = [_ctr(p, curve) if pd.notna(p) else 0.0 for p in df["Position"]]
-    df["CTR at target"] = [_ctr(t, curve) if pd.notna(t) else 0.0 for t in df["Target position"]]
+    df["CTR at target"] = [_ctr(tp, curve) if pd.notna(tp) else 0.0 for tp in df["Target position"]]
     df["Extra clicks (90d, rough)"] = df["Impressions (90d)"] * (df["CTR at target"] - df["CTR now"]).clip(lower=0)
     if vpv:
         df["Value per visit"] = [vpv.get(norm_key(u), vpv.get("_avg:" + norm_key(u).split("/")[0], avg)) for u in df["Page"]]
@@ -399,10 +409,13 @@ def _calc_text(r, vpv, currency: str = "€") -> str:
     """The sum behind one row, in plain numbers."""
     if pd.isna(r.get("Position")) or pd.isna(r.get("Target position")):
         return ""
-    t = (f"{r['Impressions (90d)']:,.0f} impressions × ({r['CTR at target']:.1%} at position {int(r['Target position'])} "
-         f"− {r['CTR now']:.1%} at {r['Position']:.0f}) = {r['Extra clicks (90d, rough)']:,.0f} extra clicks")
+    txt = t("{imp} impressions × ({ctr_target} at position {target} − {ctr_now} at {pos}) = {extra} extra clicks",
+            imp=num(r["Impressions (90d)"]), ctr_target=pct(r["CTR at target"], 1), target=int(r["Target position"]),
+            ctr_now=pct(r["CTR now"], 1), pos=num(r["Position"]), extra=num(r["Extra clicks (90d, rough)"]))
     if vpv:
-        t += f" × {currency}{float(vpv):.2f} per visit = {currency}{r['Extra revenue (90d, rough)']:,.0f} per 90 days"
+        v = f"{float(vpv):.2f}"          # no thousands separator in the English text: only the decimal sign changes
+        txt += t(" × {cur}{v} per visit = {rev} per 90 days", cur=currency, v=v.replace(".", ",") if is_nl() else v,
+                 rev=money(r["Extra revenue (90d, rough)"], currency))
     else:
-        t += f" per 90 days ≈ {r['Extra clicks (90d, rough)'] * 4:,.0f} per year"
-    return t
+        txt += t(" per 90 days ≈ {n} per year", n=num(r["Extra clicks (90d, rough)"] * 4))
+    return txt

@@ -5,12 +5,18 @@ import streamlit as st
 
 from modules import demo_data
 from modules.gsc_client import get_gsc_linked_summary
+from modules.i18n import t, num, pct, month, cols, keys, is_nl
 from modules.ranking_model import aggregate, per_url_table, trend_status
 
 NAVY, PINK, TEAL, MID, WHITE = "#1B2D5B", "#E5007D", "#00B4C8", "#8B9BB4", "#FFFFFF"
 LANG_COLORS = [PINK, NAVY, TEAL, "#FF7043", "#7B1FA2"]
 STATUS_TXT = {"improving": ("🟢", "Improving"), "stable": ("⚪", "Stable"), "mixed": ("🟡", "Mixed signals"),
               "declining": ("⚪", "Mixed to weaker"), "unknown": ("⚪", "No data yet")}
+
+
+def _swap(s: str) -> str:
+    """An English-formatted number as text, with Dutch separators when the language is Dutch."""
+    return s.replace(",", "\u0000").replace(".", ",").replace("\u0000", ".") if is_nl() else s
 
 
 def _fetch_history(api_key: str, urls: tuple, months: int) -> dict:
@@ -24,18 +30,18 @@ def render_ranking_section(per_lang: dict, api_key: str, demo_mode: bool, flags:
                            gsc_creds: str = "", gsc_sites: dict | None = None) -> dict:
     """per_lang: {lang: {"urls": [landing page urls that received links]}}.
     Returns {lang: status dict, "_total": status dict} (status 'unknown' until data is loaded)."""
-    st.markdown('<div class="section-title">🏁 Rankings of all pages we build links to</div>', unsafe_allow_html=True)
-    st.caption("All landing pages that received links, per market: are their organic rankings better now than "
-               "when we started? Same set of pages at every point in time.")
+    st.markdown(f'<div class="section-title">{t("🏁 Rankings of all pages we build links to")}</div>', unsafe_allow_html=True)
+    st.caption(t("All landing pages that received links, per market: are their organic rankings better now than "
+                 "when we started? Same set of pages at every point in time."))
 
     langs = [l for l, d in per_lang.items() if d["urls"]]
     result = {"_total": trend_status(pd.DataFrame())}
     if not langs:
-        st.info("No landing pages with links in the selected data.")
+        st.info(t("No landing pages with links in the selected data."))
         return result
 
-    with st.expander("ℹ️ What am I looking at? (source and how to read it)"):
-        st.markdown(
+    with st.expander(t("ℹ️ What am I looking at? (source and how to read it)")):
+        st.markdown(t(
             "- **Source: Ahrefs, not GA4 and not Google.** For every landing page that received a link, Ahrefs gives a monthly "
             "snapshot of the keywords it ranks for. We compare the first snapshot in the look-back window with the latest one.\n"
             "- **Keywords ranked / in top 3 (Ahrefs):** how many keywords these pages rank for, and how many of them in positions 1–3.\n"
@@ -50,10 +56,10 @@ def render_ranking_section(per_lang: dict, api_key: str, demo_mode: bool, flags:
             "look-back. Google hides rare queries, so its counts are lower than Ahrefs'; Ahrefs models, Google measures. "
             "Where both point the same way the signal is strong; where they differ, the truth is usually in between.\n"
             "- **What to do with it:** use it as an early, indirect signal. The decisive evidence is revenue (tab *Effect on organic*)."
-        )
+        ))
 
-    months = st.slider("Look back (months)", 3, 12, 6, key="rk_months",
-                       help="How far back to compare. The campaign has been running for about six months.")
+    months = st.slider(t("Look back (months)"), 3, 12, 6, key="rk_months",
+                       help=t("How far back to compare. The campaign has been running for about six months."))
     history_by_lang = {l: {} for l in langs}
     ahrefs_missing = False
     if demo_mode:
@@ -63,13 +69,13 @@ def render_ranking_section(per_lang: dict, api_key: str, demo_mode: bool, flags:
         ahrefs_missing = True
         from modules.ahrefs_ui import client_view as _cv
         if not _cv():
-            st.info("No Ahrefs key: only the Search Console side is shown.")
+            st.info(t("No Ahrefs key: only the Search Console side is shown."))
     else:
         from modules.ahrefs_client import AhrefsClient
         from modules.ahrefs_ui import gated
         all_urls = tuple(sorted({u for l in langs for u in per_lang[l]["urls"]}))
         pending = AhrefsClient(api_key).pending_snapshots(all_urls, months)
-        loaded = gated("rk_load", "Ahrefs keyword and traffic summary of the linked pages", pending,
+        loaded = gated("rk_load", t("Ahrefs keyword and traffic summary of the linked pages"), pending,
                        lambda: {l: _fetch_history(api_key, tuple(sorted(per_lang[l]["urls"])), months) for l in langs})
         if loaded is not None:
             history_by_lang = loaded
@@ -118,55 +124,56 @@ def render_ranking_section(per_lang: dict, api_key: str, demo_mode: bool, flags:
     # ── per market headline: Ahrefs (modelled) next to Search Console (measured by Google) ──
     from modules.ahrefs_ui import client_view as _cvh
     hide_ahrefs = ahrefs_missing and _cvh()     # client view without Ahrefs data: show Search Console only, no empty column
-    cols = st.columns(len(langs))
+    mcols = st.columns(len(langs))
     for i, l in enumerate(langs):
         agg = aggregate(history_by_lang[l])
         gs = gsc_by_lang[l]
         s = trend_status(agg, _gsc_pair([gs]))
         result[l] = s
         icon, label = STATUS_TXT[s["status"]]
-        with cols[i]:
-            st.markdown(f"**{(flags.get(l, '') + ' ' + l).strip()}** &nbsp; {icon} {label}")
+        with mcols[i]:
+            st.markdown(f"**{(flags.get(l, '') + ' ' + l).strip()}** &nbsp; {icon} {t(label)}")
             ca, cg = (None, st.container()) if hide_ahrefs else st.columns(2)
             with (ca if ca is not None else st.empty()):
                 if ca is None:
                     pass
                 elif ahrefs_missing:
-                    st.caption("**Ahrefs** · modelled")
+                    st.caption(t("**Ahrefs** · modelled"))
                     from modules.ahrefs_ui import client_view as _cv2
-                    st.caption("Not part of this report yet." if _cv2() else
-                               ("Not loaded (see the button above)." if api_key else "No Ahrefs key."))
+                    st.caption(t("Not part of this report yet.") if _cv2() else
+                               (t("Not loaded (see the button above).") if api_key else t("No Ahrefs key.")))
                 elif agg.empty or s["traffic_start"] is None:
-                    st.caption("**Ahrefs** · modelled")
-                    st.caption("Not enough Ahrefs data.")
+                    st.caption(t("**Ahrefs** · modelled"))
+                    st.caption(t("Not enough Ahrefs data."))
                 else:
-                    st.caption("**Ahrefs** · modelled")
+                    st.caption(t("**Ahrefs** · modelled"))
                     first, last = agg.iloc[0], agg.iloc[-1]
-                    st.metric("Keywords ranked", f"{int(last['keywords']):,}", delta=int(last["keywords"] - first["keywords"]),
-                              help="Keywords these pages rank for in Google's top 100, per Ahrefs.")
+                    st.metric(t("Keywords ranked"), _swap(f"{int(last['keywords']):,}"), delta=int(last["keywords"] - first["keywords"]),
+                              help=t("Keywords these pages rank for in Google's top 100, per Ahrefs."))
                     if s["top3_now"] is not None:
-                        st.metric("Keywords in top 3", s["top3_now"], delta=s["top3_now"] - s["top3_start"])
+                        st.metric(t("Keywords in top 3"), s["top3_now"], delta=s["top3_now"] - s["top3_start"])
                     if s["traffic_change"] is not None:
-                        st.metric("Est. organic traffic", f"{s['traffic_now']:,.0f}", delta=f"{s['traffic_change']:+.0%}",
-                                  help="Ahrefs model (position x volume x click rate), not measured visits.")
-                    st.caption(f"{first['date']:%d %b %Y} → {last['date']:%d %b %Y}")
+                        st.metric(t("Est. organic traffic"), num(s["traffic_now"]), delta=pct(s["traffic_change"], 0, sign=True),
+                                  help=t("Ahrefs model (position x volume x click rate), not measured visits."))
+                    st.caption(f"{month(first['date'], '%d %b %Y')} → {month(last['date'], '%d %b %Y')}")
             with cg:
-                st.caption("**Search Console** · measured by Google")
+                st.caption(t("**Search Console** · measured by Google"))
                 g0, g1 = gs["g0"], gs["g1"]
                 if not gs["ok"]:
-                    st.caption("No Search Console access for this market yet." if not gs["site"] or (g0 is None or g1 is None)
-                               else "No impressions recorded for these pages in the compared months.")
+                    st.caption(t("No Search Console access for this market yet.") if not gs["site"] or (g0 is None or g1 is None)
+                               else t("No impressions recorded for these pages in the compared months."))
                 else:
-                    st.metric("Avg. position", f"{g1['position']:.1f}", delta=f"{g0['position'] - g1['position']:+.1f} places",
-                              help="Impression-weighted average position of these pages over all queries, last complete month "
-                                   "versus the first month of the look-back.")
-                    st.metric("Queries in top 10", f"{g1['top10']:,}", delta=f"{g1['top10'] - g0['top10']:+,}",
-                              help="Page + search query pairs on positions 1-10. Google hides rare queries, so this is "
-                                   "lower than a keyword tool shows.")
-                    st.metric("Impressions", f"{g1['impressions']:,.0f}",
-                              delta=(f"{g1['impressions'] / g0['impressions'] - 1:+.0%}" if g0["impressions"] else None),
-                              help="Times these pages were shown in Google results (a measured number).")
-                    st.caption(f"{start_m:%b %Y} → {now_m:%b %Y}")
+                    st.metric(t("Avg. position"), _swap(f"{g1['position']:.1f}"),
+                              delta=t("{d} places", d=_swap(f"{g0['position'] - g1['position']:+.1f}")),
+                              help=t("Impression-weighted average position of these pages over all queries, last complete month "
+                                     "versus the first month of the look-back."))
+                    st.metric(t("Queries in top 10"), _swap(f"{g1['top10']:,}"), delta=_swap(f"{g1['top10'] - g0['top10']:+,}"),
+                              help=t("Page + search query pairs on positions 1-10. Google hides rare queries, so this is "
+                                     "lower than a keyword tool shows."))
+                    st.metric(t("Impressions"), num(g1["impressions"]),
+                              delta=(pct(g1["impressions"] / g0["impressions"] - 1, 0, sign=True) if g0["impressions"] else None),
+                              help=t("Times these pages were shown in Google results (a measured number)."))
+                    st.caption(f"{month(start_m, '%b %Y')} → {month(now_m, '%b %Y')}")
                 result[f"{l}_gsc"] = {"start": g0, "now": g1}
 
     all_hist = {f"{l}|{u}": df for l in langs for u, df in history_by_lang[l].items()}
@@ -174,24 +181,24 @@ def render_ranking_section(per_lang: dict, api_key: str, demo_mode: bool, flags:
 
     # ── all URLs together ── (left out of the client view when there is no Ahrefs data)
     if not hide_ahrefs:
-      with st.expander("📋 All pages we build links to: Ahrefs, first vs. latest snapshot"):
+      with st.expander(t("📋 All pages we build links to: Ahrefs, first vs. latest snapshot")):
           frames = []
           for l in langs:
-              t = per_url_table(history_by_lang[l])
-              if not t.empty:
-                  t.insert(0, "Market", l)
-                  frames.append(t)
+              tb = per_url_table(history_by_lang[l])
+              if not tb.empty:
+                  tb.insert(0, "Market", l)
+                  frames.append(tb)
           if frames:
-              st.dataframe(pd.concat(frames, ignore_index=True), width="stretch", hide_index=True, column_config={
-                  "Landing Page": st.column_config.LinkColumn("Landing Page", max_chars=50),
+              st.dataframe(cols(pd.concat(frames, ignore_index=True)), width="stretch", hide_index=True, column_config=keys({
+                  "Landing Page": st.column_config.LinkColumn(t("Landing Page"), max_chars=50),
                   "Traffic start": st.column_config.NumberColumn(format="%d"),
                   "Traffic now": st.column_config.NumberColumn(format="%d"),
-                  "Change": st.column_config.NumberColumn("Traffic change (est.)", format="%+d"),
-              })
+                  "Change": st.column_config.NumberColumn(t("Traffic change (est.)"), format="%+d"),
+              }))
           else:
-              st.caption("Not part of this report yet.")
+              st.caption(t("Not part of this report yet."))
 
-    st.caption("⚠️ A direction, not proof. Rankings also move because of content, technique and competition. Ahrefs figures are "
-               "model estimates; Search Console figures are measured by Google but hide rare queries."
-               + (" **DEMO DATA.**" if demo_mode else ""))
+    st.caption(t("⚠️ A direction, not proof. Rankings also move because of content, technique and competition. Ahrefs figures are "
+                 "model estimates; Search Console figures are measured by Google but hide rare queries.")
+               + (t(" **DEMO DATA.**") if demo_mode else ""))
     return result

@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from modules.i18n import t, num, is_nl
+
 DR_GAP = 10          # competitors this many DR points stronger: say so next to the estimate
 COUNTRIES = {"NL": "nl", "EN": "gb", "UK": "gb", "GB": "gb", "DE": "de", "FR": "fr", "BE": "be", "ES": "es", "IT": "it",
              "AT": "at", "CH": "ch", "US": "us", "IE": "ie", "DK": "dk", "SE": "se", "NO": "no", "PL": "pl", "PT": "pt"}
@@ -30,6 +32,11 @@ def host(url) -> str:
     return urlparse(s).netloc.lower().removeprefix("www.")
 
 
+def _n0(x) -> str:
+    """A whole number in a sentence. English keeps the old text (no thousands separator), Dutch gets 1.234."""
+    return num(x) if is_nl() else f"{x:.0f}"
+
+
 def _num(v):
     try:
         f = float(v)
@@ -43,8 +50,8 @@ def organic(serp_rows: list | None) -> pd.DataFrame:
     Columns: Rank, URL, Domain, DR, UR, Referring domains."""
     rows = []
     for r in sorted([r for r in (serp_rows or []) if isinstance(r, dict)], key=lambda r: _num(r.get("position")) or 1e9):
-        t = r.get("type")
-        types = [str(x).lower() for x in t] if isinstance(t, (list, tuple)) else ([str(t).lower()] if t else [])
+        typ = r.get("type")
+        types = [str(x).lower() for x in typ] if isinstance(typ, (list, tuple)) else ([str(typ).lower()] if typ else [])
         if not r.get("url") or (types and "organic" not in types):
             continue
         if any(x["URL"] == r["url"] for x in rows):
@@ -79,15 +86,16 @@ def estimate(serp_rows: list | None, own_host: str, own_refdomains=None, own_dr=
         dr = _num(mine["DR"].iloc[0])
     tgt = int(target or target_group(position if position is not None else own_rank, len(org)))
     name = "the top 3" if tgt <= 3 else "page 1"        # page 1 = the organic results Ahrefs returns (up to 10)
+    where = t("in the top 3") if tgt <= 3 else t("in page 1")     # the same, inside a sentence
     out = {"ok": False, "target": tgt, "target_name": name, "group": org.iloc[:0], "own_refdomains": rd, "own_dr": dr, "own_rank": own_rank,
            "median": None, "lowest": None, "needed": None, "needed_low": None, "median_dr": None, "status": "", "note": ""}
     comp = org[(org["Domain"] != own_host) & (org["Rank"] <= tgt)] if own_host else org[org["Rank"] <= tgt]
     comp = comp[comp["Referring domains"].notna()]
     if comp.empty:
-        out["note"] = "No competitor data for this keyword."
+        out["note"] = t("No competitor data for this keyword.")
         return out
     if rd is None:
-        out["note"] = "The number of referring domains of our own page is not known yet."
+        out["note"] = t("The number of referring domains of our own page is not known yet.")
         return out
     vals = [float(v) for v in comp["Referring domains"]]
     med, low = float(median(vals)), float(min(vals))
@@ -100,27 +108,29 @@ def estimate(serp_rows: list | None, own_host: str, own_refdomains=None, own_dr=
     pos = _num(position)
     if (own_rank is not None and own_rank <= tgt) or (pos is not None and pos <= tgt + 0.5):
         out.update(needed=0, needed_low=0, status=("Already in the top 3" if tgt <= 3 else "Already on page 1"))
-        out["note"] = (f"The page already ranks in {name} for this keyword (our page: {rd:.0f} referring domains, "
-                       f"the others in {name}: {med:.0f} typical). New links here are for holding the position.")
+        out["note"] = t("The page already ranks {where} for this keyword (our page: {rd} referring domains, "
+                        "the others {where}: {med} typical). New links here are for holding the position.",
+                        where=where, rd=_n0(rd), med=_n0(med))
         return out
     if needed == 0 and stronger:
         out["status"] = "Domain strength is the gap"
-        out["note"] = (f"The page already has as many referring domains ({rd:.0f}) as the typical page in {name} "
-                       f"({med:.0f}), but the competing domains are stronger overall (Domain Rating {med_dr:.0f} against "
-                       f"{dr:.0f}). Links that build the authority of the whole site help here; extra links to this page "
-                       "alone are unlikely to be what is missing. Also check content and internal links.")
+        out["note"] = t("The page already has as many referring domains ({rd}) as the typical page {where} "
+                        "({med}), but the competing domains are stronger overall (Domain Rating {med_dr} against "
+                        "{dr}). Links that build the authority of the whole site help here; extra links to this page "
+                        "alone are unlikely to be what is missing. Also check content and internal links.",
+                        rd=_n0(rd), where=where, med=_n0(med), med_dr=_n0(med_dr), dr=_n0(dr))
     elif needed == 0:
         out["status"] = "Links are not the gap"
-        out["note"] = (f"The page already has as many referring domains ({rd:.0f}) as the typical page in {name} "
-                       f"({med:.0f}). More links are unlikely to be what is missing: look at content, internal links "
-                       "and technique first.")
+        out["note"] = t("The page already has as many referring domains ({rd}) as the typical page {where} "
+                        "({med}). More links are unlikely to be what is missing: look at content, internal links "
+                        "and technique first.", rd=_n0(rd), where=where, med=_n0(med))
     else:
         out["status"] = "Link gap"
-        out["note"] = (f"Pages in {name} have {med:.0f} referring domains (typical) and at least {low:.0f}; "
-                       f"our page has {rd:.0f}.")
+        out["note"] = t("Pages {where} have {med} referring domains (typical) and at least {low}; "
+                        "our page has {rd}.", where=where, med=_n0(med), low=_n0(low), rd=_n0(rd))
         if stronger:
-            out["note"] += (f" The competing domains are also stronger overall (DR {med_dr:.0f} against {dr:.0f}), so "
-                            "count on the upper end of the range.")
+            out["note"] += " " + t("The competing domains are also stronger overall (DR {med_dr} against {dr}), so "
+                                   "count on the upper end of the range.", med_dr=_n0(med_dr), dr=_n0(dr))
     return out
 
 
@@ -149,7 +159,7 @@ def table(candidates: pd.DataFrame, serps: dict, strength: dict, link_price: flo
         if "Market" in c.index:
             row = {"Market": c["Market"], **row}
         rows.append(row)
-    t = pd.DataFrame(rows)
-    if not t.empty:
-        t = t.sort_values(["_needed", "Position now"], ascending=[True, True]).reset_index(drop=True)
-    return t, detail
+    tbl = pd.DataFrame(rows)
+    if not tbl.empty:
+        tbl = tbl.sort_values(["_needed", "Position now"], ascending=[True, True]).reset_index(drop=True)
+    return tbl, detail

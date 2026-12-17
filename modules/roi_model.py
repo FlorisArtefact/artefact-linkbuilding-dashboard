@@ -27,6 +27,8 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from modules.i18n import t, pct, money, is_nl
+
 SCENARIOS = ("low", "base", "high")
 SCENARIO_LABELS = {"low": "Low", "base": "Realistic", "high": "High"}
 
@@ -111,6 +113,12 @@ def linked_page_metrics(
     return out
 
 
+def _x1(v) -> str:
+    """One decimal without a thousands separator (1.5 in English, 1,5 in Dutch)."""
+    s = f"{v:.1f}"
+    return s.replace(".", ",") if is_nl() else s
+
+
 # ── Core calculation ────────────────────────────────────────────────────────────
 def compute_roi(
     investment: float,
@@ -160,27 +168,29 @@ def compute_roi(
 
 def budget_advice(investment: float, scenarios: dict, mode, a: dict) -> dict:
     """Rule-based advice. Deliberately simple and transparent — thresholds are configurable."""
-    t = a["thresholds"]
+    th = a["thresholds"]
     # Wording is deliberately a SIGNAL, not a verdict: link building acts with a delay, page-level
     # revenue also depends on content, technique, competition, and links lift the whole domain.
     if mode is None or not investment or investment < a["min_investment"]:
-        return {"verdict": "NOT ENOUGH DATA", "key": "unknown", "color": "#8B9BB4",
-                "reason": "There is not enough measurable spend or organic value in the selected period "
-                          "to give a responsible budget signal. Revenue or traffic data is not connected yet, or the period is too short."}
+        return {"verdict": t("NOT ENOUGH DATA"), "key": "unknown", "color": "#8B9BB4",
+                "reason": t("There is not enough measurable spend or organic value in the selected period "
+                            "to give a responsible budget signal. Revenue or traffic data is not connected yet, or the period is too short.")}
     low, base = scenarios["low"]["roi"], scenarios["base"]["roi"]
-    if base >= t["increase_base_roi"] and low >= t["increase_low_roi"]:
-        return {"verdict": "SIGNAL: ROOM TO INCREASE", "key": "increase", "color": "#1E9E5A",
-                "reason": f"Even the cautious scenario covers the investment ({low:.1f}x) and the realistic scenario "
-                          f"is at {base:.1f}x. This points towards room to increase budget — to be weighed against "
-                          f"the pages that lag (see below)."}
-    if base < t["decrease_base_roi"]:
-        return {"verdict": "SIGNAL: REVIEW BUDGET", "key": "decrease", "color": "#D93636",
-                "reason": f"The realistic scenario is at {base:.1f}x (< {t['decrease_base_roi']:.1f}x) on the linked "
-                          f"pages. That does not mean the money was wasted — links also lift the whole domain and "
-                          f"work with a delay — but it is a reason to review where the budget goes."}
-    return {"verdict": "SIGNAL: KEEP BUDGET STEADY", "key": "maintain", "color": "#E08A00",
-            "reason": f"The realistic scenario is at {base:.1f}x, but the cautious scenario ({low:.1f}x) does not "
-                      f"clearly clear the bar for extra spend. Keep the budget and re-evaluate next quarter."}
+    if base >= th["increase_base_roi"] and low >= th["increase_low_roi"]:
+        return {"verdict": t("SIGNAL: ROOM TO INCREASE"), "key": "increase", "color": "#1E9E5A",
+                "reason": t("Even the cautious scenario covers the investment ({low}x) and the realistic scenario "
+                            "is at {base}x. This points towards room to increase budget — to be weighed against "
+                            "the pages that lag (see below).", low=_x1(low), base=_x1(base))}
+    if base < th["decrease_base_roi"]:
+        return {"verdict": t("SIGNAL: REVIEW BUDGET"), "key": "decrease", "color": "#D93636",
+                "reason": t("The realistic scenario is at {base}x (< {limit}x) on the linked "
+                            "pages. That does not mean the money was wasted — links also lift the whole domain and "
+                            "work with a delay — but it is a reason to review where the budget goes.",
+                            base=_x1(base), limit=_x1(th["decrease_base_roi"]))}
+    return {"verdict": t("SIGNAL: KEEP BUDGET STEADY"), "key": "maintain", "color": "#E08A00",
+            "reason": t("The realistic scenario is at {base}x, but the cautious scenario ({low}x) does not "
+                        "clearly clear the bar for extra spend. Keep the budget and re-evaluate next quarter.",
+                        base=_x1(base), low=_x1(low))}
 
 
 def sensitivity_grid(
@@ -211,26 +221,26 @@ def management_summary_text(client: str, period: str, total: dict, a: dict, data
     cur = a.get("currency_symbol", "€")
     adv = total["advice"]
     lines = [
-        f"# Link building — management summary: {client}",
-        f"Period: {period}", "",
-        f"## Advice: {adv['verdict']}", adv["reason"], "",
-        f"Investment in period: {cur}{total['investment']:,.0f}",
+        t("# Link building — management summary: {client}", client=client),
+        t("Period: {period}", period=period), "",
+        t("## Advice: {verdict}", verdict=adv["verdict"]), adv["reason"], "",
+        t("Investment in period: {inv}", inv=money(total["investment"], cur)),
     ]
     if total["mode"]:
         lines.append("")
-        lines.append(f"| Scenario | Attribution | Value ({int(total['horizon_months'])} mo) | ROI | Net result |")
+        lines.append(t("| Scenario | Attribution | Value ({n} mo) | ROI | Net result |", n=int(total["horizon_months"])))
         lines.append("|---|---|---|---|---|")
         for s in SCENARIOS:
             r = total["scenarios"][s]
-            roi = f"{r['roi']:.1f}x" if r["roi"] is not None else "—"
-            lines.append(f"| {SCENARIO_LABELS[s]} | {r['share']:.0%} | {cur}{r['value']:,.0f} | {roi} | {cur}{r['net']:,.0f} |")
-        basis = ("GA4 organic revenue on the linked landing pages"
+            roi = f"{_x1(r['roi'])}x" if r["roi"] is not None else "—"
+            lines.append(f"| {t(SCENARIO_LABELS[s])} | {pct(r['share'])} | {money(r['value'], cur)} | {roi} | {money(r['net'], cur)} |")
+        basis = (t("GA4 organic revenue on the linked landing pages")
                  if total["mode"] == "revenue" else
-                 "organic visits x assumed conversion rate x assumed value per conversion (no GA4 revenue available)")
-        lines += ["", f"Value basis: {basis}."]
-    lines += ["", "## Data & assumptions"] + [f"- {n}" for n in data_notes]
-    lines += ["", "## Disclaimer",
-              "These figures are projections based on stated assumptions, not guarantees. Google's ranking "
-              "algorithm is a black box and organic results are influenced by many factors besides link building. "
-              "Attribution shares are estimates and must be validated with the client."]
+                 t("organic visits x assumed conversion rate x assumed value per conversion (no GA4 revenue available)"))
+        lines += ["", t("Value basis: {basis}.", basis=basis)]
+    lines += ["", t("## Data & assumptions")] + [f"- {n}" for n in data_notes]
+    lines += ["", t("## Disclaimer"),
+              t("These figures are projections based on stated assumptions, not guarantees. Google's ranking "
+                "algorithm is a black box and organic results are influenced by many factors besides link building. "
+                "Attribution shares are estimates and must be validated with the client.")]
     return "\n".join(lines)

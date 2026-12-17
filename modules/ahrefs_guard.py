@@ -16,6 +16,8 @@ import time
 from datetime import date
 from pathlib import Path
 
+from modules.i18n import t, is_nl
+
 _ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.getenv("AHREFS_CACHE_DIR") or _ROOT / ".cache" / "ahrefs")
 CACHE_TTL_DAYS = int(os.getenv("AHREFS_CACHE_DAYS", "30"))
@@ -284,18 +286,27 @@ def status() -> dict:
 def check_allowed() -> None:
     st = status()
     if not st["enabled"]:
-        raise AhrefsBlocked("Ahrefs is on hold (set AHREFS_ENABLED=1 to switch it on). Only stored results are shown.")
+        raise AhrefsBlocked(t("Ahrefs is on hold (set AHREFS_ENABLED=1 to switch it on). Only stored results are shown."))
     if st["blocked"]:
-        raise AhrefsBlocked(f"Ahrefs calls are paused for {st['blocked_minutes']} more minutes ({st['reason']}).")
+        raise AhrefsBlocked(t("Ahrefs calls are paused for {minutes} more minutes ({reason}).",
+                              minutes=st["blocked_minutes"], reason=st["reason"]))
     if st["refresh_locked"]:
-        raise AhrefsBlocked(f"Ahrefs data for {st['client']} was refreshed on {_d(st['refresh_last'])}. To protect credits a "
-                            f"refresh is possible once every {min_days_between()} days; next from {_d(st['refresh_next'])}. "
-                            "Stored results are shown.")
+        raise AhrefsBlocked(t("Ahrefs data for {client} was refreshed on {last}. To protect credits a "
+                              "refresh is possible once every {days} days; next from {next}. "
+                              "Stored results are shown.", client=st["client"], last=_d(st["refresh_last"]),
+                              days=min_days_between(), next=_d(st["refresh_next"])))
     if st["units_remaining"] <= 0:
-        raise AhrefsBlocked(f"Monthly Ahrefs budget of {st['units_budget']:,} credits for {st['client']} is used up. "
-                            "Stored results still work; raise AHREFS_MONTHLY_UNITS to continue.")
+        raise AhrefsBlocked(t("Monthly Ahrefs budget of {budget} credits for {client} is used up. "
+                              "Stored results still work; raise AHREFS_MONTHLY_UNITS to continue.",
+                              budget=_n(st["units_budget"]), client=st["client"]))
     if st["remaining"] <= 0:
-        raise AhrefsBlocked(f"Daily Ahrefs limit of {st['cap']} requests reached. Stored results still work.")
+        raise AhrefsBlocked(t("Daily Ahrefs limit of {cap} requests reached. Stored results still work.", cap=st["cap"]))
+
+
+def _n(v) -> str:
+    """A count with thousands separator, formatted as before in English (1,234 / 1.234)."""
+    s = f"{v:,}"
+    return s.replace(",", ".") if is_nl() else s
 
 
 def _d(ts) -> str:

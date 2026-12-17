@@ -2,6 +2,7 @@
 import streamlit as st
 
 from modules import ahrefs_guard as guard
+from modules.i18n import t, is_nl
 
 
 _CLIENT_VIEW = False
@@ -34,33 +35,41 @@ def client_view() -> bool:
     return bool(_CLIENT_VIEW)
 
 
+def _n(v) -> str:
+    """A count with thousands separator, formatted as before in English (1,234 / 1.234)."""
+    s = f"{v:,}"
+    return s.replace(",", "\u0000").replace(".", ",").replace("\u0000", ".") if is_nl() else s
+
+
 def render_status(api_key: str = "") -> None:
     if _CLIENT_VIEW:
         return
     s = guard.status()
     if not s["enabled"]:
-        st.warning("**Ahrefs is on hold.** No Ahrefs requests are made; only results stored earlier are shown. "
-                   "Set `AHREFS_ENABLED=1` when credits are available.")
+        st.warning(t("**Ahrefs is on hold.** No Ahrefs requests are made; only results stored earlier are shown. "
+                     "Set `AHREFS_ENABLED=1` when credits are available."))
     elif s["blocked"]:
-        st.warning(f"**Ahrefs paused** for {s['blocked_minutes']} min ({s['reason']}).")
+        st.warning(t("**Ahrefs paused** for {minutes} min ({reason}).", minutes=s["blocked_minutes"], reason=s["reason"]))
     elif s["refresh_locked"]:
-        st.warning(f"**Ahrefs refresh limit.** Data for this client was refreshed on {guard._d(s['refresh_last'])}. A refresh "
-                   f"is possible once every {guard.min_days_between()} days, so the next one can run from "
-                   f"{guard._d(s['refresh_next'])}. Stored results are shown; no credits are used.")
+        st.warning(t("**Ahrefs refresh limit.** Data for this client was refreshed on {last}. A refresh "
+                     "is possible once every {days} days, so the next one can run from "
+                     "{next}. Stored results are shown; no credits are used.",
+                     last=guard._d(s["refresh_last"]), days=guard.min_days_between(), next=guard._d(s["refresh_next"])))
     else:
         if s["refresh_last"]:
-            st.caption(f"Last Ahrefs refresh: {guard._d(s['refresh_last'])}. After a refresh the next one is possible "
-                       f"{guard.min_days_between()} days later.")
-        st.caption(f"This client, this month: **{s['units_used']:,} / {s['units_budget']:,} credits** "
-                   f"(requests today: {s['calls']} / {s['cap']}). Fetched results are stored for "
-                   f"{guard.CACHE_TTL_DAYS} days and cost nothing again.")
+            st.caption(t("Last Ahrefs refresh: {last}. After a refresh the next one is possible "
+                         "{days} days later.", last=guard._d(s["refresh_last"]), days=guard.min_days_between()))
+        st.caption(t("This client, this month: **{used} / {budget} credits** "
+                     "(requests today: {calls} / {cap}). Fetched results are stored for "
+                     "{ttl} days and cost nothing again.", used=_n(s["units_used"]), budget=_n(s["units_budget"]),
+                     calls=s["calls"], cap=s["cap"], ttl=guard.CACHE_TTL_DAYS))
         if api_key:
             try:
                 from modules.ahrefs_client import workspace_usage
                 w = workspace_usage(api_key)
                 if w.get("used") is not None:
-                    st.caption(f"Whole Ahrefs subscription (all users): {w['used']:,} / {w['limit']:,} credits, "
-                               f"resets {str(w['reset'])[:10]}.")
+                    st.caption(t("Whole Ahrefs subscription (all users): {used} / {limit} credits, "
+                                 "resets {reset}.", used=_n(w["used"]), limit=_n(w["limit"]), reset=str(w["reset"])[:10]))
             except Exception:
                 pass
 
@@ -81,27 +90,30 @@ def gated(key: str, what: str, pending: int, fetch, units_each: int = 0):
         return None                       # clients never trigger or see Ahrefs fetches
     s = guard.status()
     if not s["enabled"] or s["blocked"]:
-        st.info(f"{what}: not loaded. " + ("Ahrefs is on hold." if not s["enabled"] else f"Ahrefs paused ({s['reason']})."))
+        st.info(t("{what}: not loaded. ", what=what) + (t("Ahrefs is on hold.") if not s["enabled"]
+                                                        else t("Ahrefs paused ({reason}).", reason=s["reason"])))
         return None
     if s["refresh_locked"]:
-        st.info(f"{what}: not loaded. Ahrefs was refreshed on {guard._d(s['refresh_last'])}; to protect credits the next "
-                f"refresh is possible from {guard._d(s['refresh_next'])} (once every {guard.min_days_between()} days).")
+        st.info(t("{what}: not loaded. Ahrefs was refreshed on {last}; to protect credits the next "
+                  "refresh is possible from {next} (once every {days} days).", what=what,
+                  last=guard._d(s["refresh_last"]), next=guard._d(s["refresh_next"]), days=guard.min_days_between()))
         return None
     need = pending * (units_each or UNITS_PER_REQUEST)
     if need > s["units_remaining"]:
-        st.warning(f"{what} needs about {need:,} credits, but this client has {s['units_remaining']:,} left this month "
-                   f"(budget {s['units_budget']:,}).")
+        st.warning(t("{what} needs about {need} credits, but this client has {left} left this month "
+                     "(budget {budget}).", what=what, need=_n(need), left=_n(s["units_remaining"]), budget=_n(s["units_budget"])))
         return None
     if pending > s["remaining"]:
-        st.warning(f"{what} needs about {pending} Ahrefs requests, but only {s['remaining']} are left today "
-                   f"(limit {s['cap']}). Narrow the selection or raise `AHREFS_DAILY_CAP`.")
+        st.warning(t("{what} needs about {pending} Ahrefs requests, but only {left} are left today "
+                     "(limit {cap}). Narrow the selection or raise `AHREFS_DAILY_CAP`.", what=what, pending=pending,
+                     left=s["remaining"], cap=s["cap"]))
         return None
-    st.info(f"**{what}** is not loaded. It needs about **{pending} Ahrefs requests = ~{need:,} credits**; the result is "
-            f"stored afterwards. After loading, the next refresh for this client is possible in "
-            f"{guard.min_days_between()} days.")
-    if st.button(f"Load from Ahrefs (~{need:,} credits)", key=key):
+    st.info(t("**{what}** is not loaded. It needs about **{pending} Ahrefs requests = ~{need} credits**; the result is "
+              "stored afterwards. After loading, the next refresh for this client is possible in "
+              "{days} days.", what=what, pending=pending, need=_n(need), days=guard.min_days_between()))
+    if st.button(t("Load from Ahrefs (~{need} credits)", need=_n(need)), key=key):
         try:
-            with st.spinner("Fetching from Ahrefs…"):
+            with st.spinner(t("Fetching from Ahrefs…")):
                 return fetch()
         except RuntimeError as e:
             st.warning(str(e))
@@ -120,10 +132,10 @@ def load(key: str, what: str, pending: int, fetch_live, fetch_stored, units_each
     elif _CLIENT_VIEW:
         if st.session_state.get("_ahrefs_refresh"):       # the client pressed 'Refresh Ahrefs data' (once a week)
             try:
-                with st.spinner("Refreshing Ahrefs data…"):
+                with st.spinner(t("Refreshing Ahrefs data…")):
                     res = fetch_live()
             except RuntimeError:
-                st.info("The Ahrefs data could not be refreshed right now. The latest stored data is shown.")
+                st.info(t("The Ahrefs data could not be refreshed right now. The latest stored data is shown."))
     else:
         res = gated(key, what, pending, fetch_live, units_each)
     if res is None or (hasattr(res, "__len__") and len(res) == 0):
@@ -141,10 +153,11 @@ def render_snapshot_export(name: str) -> None:
     line = guard.export_snapshot()
     if not line:
         return
-    with st.expander("Publish Ahrefs data to the online dashboard"):
-        st.caption("The online dashboard never calls Ahrefs. It shows the results stored here. Copy the block below to the "
-                   "very bottom of the app's secrets on Streamlit Cloud. If there already is an `[ahrefs_snapshots]` block, "
-                   f"keep that heading once and replace only the `{name} = ...` line. Size: {len(line) / 1024:.0f} KB.")
+    with st.expander(t("Publish Ahrefs data to the online dashboard")):
+        st.caption(t("The online dashboard never calls Ahrefs. It shows the results stored here. Copy the block below to the "
+                     "very bottom of the app's secrets on Streamlit Cloud. If there already is an `[ahrefs_snapshots]` block, "
+                     "keep that heading once and replace only the `{name} = ...` line. Size: {size} KB.",
+                     name=name, size=f"{len(line) / 1024:.0f}"))
         st.code(f'[ahrefs_snapshots]\n{name} = "{line}"', language="toml")
 
 
@@ -161,12 +174,12 @@ def render_client_refresh() -> None:
     days = guard.min_days_between()
     nxt = last + days * 86400
     locked = time.time() < nxt or s["blocked"] or s["units_remaining"] <= 0
-    st.markdown("**Ahrefs data**")
-    st.caption(f"Last update: {guard._d(last)}")
-    if st.button("↻ Refresh Ahrefs data", key="ahrefs_client_refresh", disabled=locked, width="stretch",
-                 help=f"Fetches the newest Ahrefs numbers (Domain Rating, URL Rating, competitors per keyword). "
-                      f"Possible once every {days} days, to limit the use of Ahrefs credits."):
+    st.markdown(t("**Ahrefs data**"))
+    st.caption(t("Last update: {date}", date=guard._d(last)))
+    if st.button(t("↻ Refresh Ahrefs data"), key="ahrefs_client_refresh", disabled=locked, width="stretch",
+                 help=t("Fetches the newest Ahrefs numbers (Domain Rating, URL Rating, competitors per keyword). "
+                        "Possible once every {days} days, to limit the use of Ahrefs credits.", days=days)):
         st.session_state["_ahrefs_refresh"] = True
     if time.time() < nxt:
-        st.caption(f"A refresh is possible once every {days} days, to limit the use of Ahrefs credits. "
-                   f"Next refresh possible from {guard._d(nxt)}.")
+        st.caption(t("A refresh is possible once every {days} days, to limit the use of Ahrefs credits. "
+                     "Next refresh possible from {date}.", days=days, date=guard._d(nxt)))

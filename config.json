@@ -1,5 +1,6 @@
 {
   "client_name": "BWJ - Smartwatch Banden",
+  "ui_language": "nl",
   "logo": "assets/bwj-logo.png",
   "excel_path": "data/BWJ-Database_NL_EN_DE_LB_Artefact.xlsx",
   "languages": [
@@ -64,24 +65,24 @@
   ],
   "site_events": [
     {
-      "label": "Site migration",
+      "label": "Sitemigratie",
       "date": "2026-03-01",
-      "when": "March 2026",
-      "scope": "all markets",
+      "when": "maart 2026",
+      "scope": "alle markten",
       "markets": []
     },
     {
-      "label": "New menu structure",
+      "label": "Nieuwe menustructuur",
       "date": "2026-10-01",
-      "when": "end of October 2026",
-      "scope": "markets to be confirmed",
+      "when": "eind oktober 2026",
+      "scope": "markten nog te bevestigen",
       "markets": []
     },
     {
-      "label": "Collection page design changed",
+      "label": "Nieuw ontwerp collectiepagina's",
       "date": "2026-11-01",
-      "when": "November 2026",
-      "scope": "markets to be confirmed",
+      "when": "november 2026",
+      "scope": "markten nog te bevestigen",
       "markets": []
     }
   ]

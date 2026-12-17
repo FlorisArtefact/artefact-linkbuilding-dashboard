@@ -8,6 +8,7 @@ from typing import Optional
 
 from modules import ahrefs_guard as guard
 from modules.ahrefs_guard import AhrefsBlocked  # noqa: F401  (re-exported for the UI)
+from modules.i18n import t
 
 
 AHREFS_BASE = "https://api.ahrefs.com/v3"
@@ -75,11 +76,11 @@ def guarded_get(api_key: str, endpoint: str, params: dict, timeout: int = 25, me
         last = f"HTTP {resp.status_code}"
         if resp.status_code in (401, 402, 403, 429):
             guard.trip(last)
-            raise AhrefsBlocked(f"Ahrefs refused the request ({last}: rate limit or out of credits). "
-                                f"All Ahrefs calls are paused for {guard.BREAKER_MINUTES} minutes.")
+            raise AhrefsBlocked(t("Ahrefs refused the request ({last}: rate limit or out of credits). "
+                                  "All Ahrefs calls are paused for {minutes} minutes.", last=last, minutes=guard.BREAKER_MINUTES))
         if resp.status_code not in (500, 502, 503, 504):
             break
-    raise RuntimeError(f"Ahrefs request failed ({last})")
+    raise RuntimeError(t("Ahrefs request failed ({last})", last=last))
 
 
 @st.cache_data(ttl=300, show_spinner=False)
