@@ -87,3 +87,13 @@ def test_own_ctr_curve_and_realistic_target():
     t = pd.DataFrame({"Page": ["https://x.nl/b"], "Position": [8.0], "Impressions (90d)": [10000], "Clicks (90d)": [100]})
     al = ba.allocation(None, t, curve=c)
     assert "10,000 impressions" in al.loc[0, "How calculated"] and al.loc[0, "Target position"] == 3
+
+
+def test_skip_home_keeps_homepage_out_of_next_links():
+    links = _links([["https://shop.nl/", "2025-01-01", 100], ["https://shop.nl/b", "2025-01-01", 100]])
+    gsc = pd.DataFrame({"Page": ["https://shop.nl/", "https://shop.nl/b"], "Clicks": [10, 10],
+                        "Impressions": [5000, 1000], "Avg Position": [7.8, 8.0]})
+    default = ba.page_table(links, gsc, today=TODAY).set_index("Page")["_action"].to_dict()
+    skipped = ba.page_table(links, gsc, today=TODAY, skip_home=True).set_index("Page")["_action"].to_dict()
+    assert default["https://shop.nl/"] != "pause"
+    assert skipped["https://shop.nl/"] == "pause" and skipped["https://shop.nl/b"] == default["https://shop.nl/b"]

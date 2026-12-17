@@ -1,6 +1,7 @@
 {
   "client_name": "BWJ - Smartwatch Banden",
   "ui_language": "nl",
+  "budget_skip_homepage": true,
   "logo": "assets/bwj-logo.png",
   "excel_path": "data/BWJ-Database_NL_EN_DE_LB_Artefact.xlsx",
   "languages": [

@@ -1160,7 +1160,7 @@ with TAB["advice"]:
                 _st = pd.DataFrame()
         _h = config.get("domains", {}).get(_l, "").lower().removeprefix("www.")
         _g = gsc_df[gsc_df["Page"].astype(str).str.contains(_h, regex=False)] if (not gsc_df.empty and _h) else gsc_df
-        _pt = _ba.page_table(_lk, _g, _st)
+        _pt = _ba.page_table(_lk, _g, _st, skip_home=bool(config.get("budget_skip_homepage", False)))
         if not _pt.empty:
             _pages.append(_pt.assign(Market=_l) if len(LANGUAGES) > 1 else _pt)
     _pages_df = pd.concat(_pages, ignore_index=True) if _pages else pd.DataFrame()

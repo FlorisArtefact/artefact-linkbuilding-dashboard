@@ -108,8 +108,9 @@ def market_conclusion(mt: pd.DataFrame, currency: str = "€") -> list[str]:
 
 # ── 2. Linked pages ────────────────────────────────────────────────────────────
 def page_table(links: pd.DataFrame, gsc: pd.DataFrame | None = None, status: pd.DataFrame | None = None,
-               today=None) -> pd.DataFrame:
+               today=None, skip_home: bool = False) -> pd.DataFrame:
     """One row per page that received links (all time), with an action.
+    skip_home: never propose the homepage for the next links, whatever its number of links (client setting).
     links: live links with 'Link to', 'LL Date', 'Price'. gsc: Search Console per page (Page, Clicks, Impressions,
     Avg Position), last 90 days. status: evidence_model.page_table output (path-level 'Status'), optional."""
     if links is None or links.empty or "Link to" not in links.columns:
@@ -147,6 +148,9 @@ def page_table(links: pd.DataFrame, gsc: pd.DataFrame | None = None, status: pd.
         if k.split("/", 1)[-1] == "" and n >= MANY_LINKS and action != "wait":
             action, why = "pause", t("The homepage already has {n} links and is found through the brand name anyway; "
                                      "the next links do more on category pages.", n=n)
+        elif k.split("/", 1)[-1] == "" and skip_home and action != "wait":
+            action, why = "pause", t("The homepage is found through the brand name anyway; "
+                                     "the next links do more on category pages.")
         rows.append({"Page": grp["Link to"].iloc[0], "Links": n, "Spent": float(grp["_p"].sum()),
                      "First link": first, "Latest link": last,
                      "Clicks (90d)": m.get("Clicks"), "Impressions (90d)": m.get("Impressions"), "Position": pos, "Development": stt or "",

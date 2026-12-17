@@ -15,6 +15,8 @@ NL = {
         "de pagina's zelf voordat er links bij komen.",
     "Not enough spend or revenue data to judge {markets} yet.":
         "Nog te weinig uitgaven- of omzetdata om {markets} te beoordelen.",
+    "The homepage is found through the brand name anyway; the next links do more on category pages.":
+        "De homepage wordt toch al gevonden op de merknaam. De volgende links doen meer op categoriepagina's.",
     "The homepage already has {n} links and is found through the brand name anyway; "
     "the next links do more on category pages.":
         "De homepage heeft al {n} links en wordt toch al gevonden op de merknaam. De volgende links doen meer op "
