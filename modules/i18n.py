@@ -59,8 +59,22 @@ def t(text: str, **kw) -> str:
         if hit is None:
             MISSING.add(text)
         else:
-            out = hit
+            out = _plural_nl(hit, kw.get("n"))
     return out.format(**kw) if kw else out
+
+
+_PLURALS = (("pagina('s)", "pagina", "pagina's"), ("link(s)", "link", "links"), ("maand(en)", "maand", "maanden"))
+
+
+def _plural_nl(text: str, n) -> str:
+    """Dutch only: with a count {n}, write 'pagina' or 'pagina's' instead of 'pagina('s)'."""
+    try:
+        one = int(str(n).replace(".", "")) == 1
+    except (TypeError, ValueError):
+        return text
+    for both, single, many in _PLURALS:
+        text = text.replace(both, single if one else many)
+    return text
 
 
 def _swap(s: str) -> str:

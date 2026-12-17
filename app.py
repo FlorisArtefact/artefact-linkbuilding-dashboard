@@ -321,6 +321,14 @@ html, body, [class*="css"] {{ font-family: 'Roboto', sans-serif; }}
 }}
 [data-testid="stMetricLabel"] p {{ color: {MID}; font-size: 0.78rem; text-transform: uppercase; letter-spacing: .5px; }}
 [data-testid="stMetricValue"] {{ color: {NAVY}; font-weight: 700; }}
+/* Tiles never cut off text: labels and values wrap onto a second line */
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] > div, [data-testid="stMetricLabel"] p,
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] > div, [data-testid="stMetricDelta"], [data-testid="stMetricDelta"] > div {{
+    white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: break-word; }}
+[data-testid="stMetricLabel"] {{ align-items: flex-start; }}
+[data-testid="stMetric"] {{ container-type: inline-size; }}
+[data-testid="stMetricValue"] {{ line-height: 1.15; font-size: clamp(1.1rem, 15cqw, 2.25rem) !important; }}
+[data-testid="stMetricLabel"] p {{ font-size: clamp(0.6rem, 6.5cqw, 0.78rem) !important; hyphens: auto; }}
 
 /* Main navigation tabs */
 [data-baseweb="tab-list"] {{ gap: 0.2rem; border-bottom: 1px solid #DDE3EC; }}

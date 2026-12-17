@@ -34,3 +34,13 @@ def test_english_is_passthrough_and_dutch_formats():
         assert i18n.money(1234) == "€ 1.234" and i18n.pct(0.125, 1, sign=True) == "+12,5%"
     finally:
         i18n.set_language("en")
+
+
+def test_dutch_singular_and_plural():
+    i18n.set_language("nl")
+    try:
+        assert i18n.t("{n} page(s)", n=1) == "1 pagina"
+        assert i18n.t("{n} page(s)", n=12) == "12 pagina's"
+    finally:
+        i18n.set_language("en")
+    assert i18n.t("{n} page(s)", n=1) == "1 page(s)"
